@@ -1,9 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=pot-rust
-Name[zh_CN]=pot-rust 翻译
 GenericName=Translator
-GenericName[zh_CN]=翻译工具
 Comment=Translation and OCR with plugin services
 Comment[zh_CN]=划词翻译 / 截图 OCR 翻译
 Exec=pot_translate

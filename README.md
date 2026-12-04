@@ -122,8 +122,11 @@ curl "127.0.0.1:60828/ocr_translate?screenshot=false"
 本地生成 AppImage：
 
 ```sh
-scripts/build-appimage.sh
+scripts/build-appimage.sh        # 产物在 dist/
+scripts/install-appimage.sh      # 构建并覆盖安装到 ~/AppImages/pot-rust.appimage
 ```
+
+`~/AppImages/pot-rust.appimage` 由 Gear Lever 管理（首次注册：`gearlever --integrate ~/AppImages/pot-rust.appimage -y`）；开机自启和 Alt+R / Alt+E 调用脚本都指向这个固定路径，重新构建覆盖后无需改动其它配置。
 
 产物在 `dist/`：`pot-rust_<版本>_x86_64.AppImage` 与同名 `.sha256`。脚本会下载 `appimagetool`、strip 二进制、打包桌面项与图标，并附带 GPLv3 许可证。
 
