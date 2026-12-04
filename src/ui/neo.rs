@@ -1076,6 +1076,17 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                     _ => {}
                 }
             }
+            row(ui, "原文区占比", 58.0, |ui| {
+                let mut ratio = app.cfg.translate_source_ratio.clamp(0.15, 0.85);
+                let resp = ui.add_sized(
+                    [170.0, 22.0],
+                    egui::Slider::new(&mut ratio, 0.15..=0.85)
+                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                );
+                if resp.changed() {
+                    app.cfg.translate_source_ratio = ratio;
+                }
+            });
             app.cfg.save();
         });
         ui.add_space(20.0);

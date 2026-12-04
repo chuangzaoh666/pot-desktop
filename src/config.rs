@@ -48,6 +48,11 @@ pub struct Config {
     pub translate_window_size: Option<WindowSize>,
     pub hide_source: bool,
     pub hide_language: bool,
+    /// Share of the translation window's body height used by the source card
+    /// (0.15–0.85); the result list takes the rest. Dragged with the divider
+    /// between the two, and editable in Settings → 翻译设置. Added for this
+    /// rebuild, so it is not one of the original's keys.
+    pub translate_source_ratio: f32,
     pub translate_hide_window: bool,
     pub incremental_translate: bool,
     pub dynamic_translate: bool,
@@ -154,6 +159,7 @@ impl Default for Config {
             translate_window_size: None,
             hide_source: false,
             hide_language: false,
+            translate_source_ratio: 0.30,
             translate_hide_window: false,
             incremental_translate: false,
             dynamic_translate: false,

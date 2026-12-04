@@ -458,7 +458,7 @@ impl PotApp {
         // The tray icon is started by `start_tray` from main, so its handle can be
         // kept outside the shared app state (it is not Send).
         if app.shot.path.is_some() && std::env::var_os("POT_SHOT_TRANSLATE").is_some() {
-            app.source = "Hello World".into();
+            app.source = std::env::var("POT_SHOT_TEXT").unwrap_or_else(|_| "Hello World".into());
             app.last_edit = Some(Instant::now());
         }
         if std::env::var_os("POT_DEBUG").is_some() {
@@ -1555,109 +1555,6 @@ impl PotApp {
             });
     }
 
-    fn source_card(&mut self, ui: &mut Ui) {
-        let t = self.theme;
-        let ui_zh = self.cfg.app_language == "zh_cn";
-        let width = ui.available_width();
-        let font_size = self.cfg.app_font_size;
-
-        Frame::new()
-            .fill(t.c1)
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin {
-                left: 12,
-                right: 12,
-                top: 10,
-                bottom: 6,
-            })
-            .show(ui, |ui| {
-                ui.set_width(width - 24.0);
-                let lines = self.source.lines().count().max(1) as f32;
-                let height = (lines * (font_size + 6.0)).clamp(50.0, 150.0);
-                let hint = RichText::new(self.tr("Type text…", "输入文本…")).size(font_size);
-                let edit = egui::TextEdit::multiline(&mut self.source)
-                    .frame(Frame::new())
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(1)
-                    .hint_text(hint)
-                    .font(FontId::proportional(font_size))
-                    .margin(Margin::ZERO);
-                let enter = self.source_focused
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                let resp = ui.add_sized([ui.available_width(), height], edit);
-                self.source_focused = resp.has_focus();
-                if resp.changed() {
-                    self.last_edit = Some(Instant::now());
-                    self.detected.clear();
-                }
-                if self.focus_source {
-                    resp.request_focus();
-                    self.focus_source = false;
-                }
-                if enter {
-                    self.trigger_translate();
-                }
-
-                ui.horizontal(|ui| {
-                    let speaker =
-                        self.icon_button(ui, Icon::Speaker, 26.0, t.dim, &self.tr("Speak", "朗读"));
-                    if speaker.clicked() {
-                        let lang = if self.source_lang == "auto" {
-                            if self.detected.is_empty() {
-                                lang::detect(&self.source)
-                            } else {
-                                self.detected.clone()
-                            }
-                        } else {
-                            self.source_lang.clone()
-                        };
-                        self.speak(&self.source.clone(), &lang);
-                    }
-                    if self
-                        .icon_button(ui, Icon::Copy, 26.0, t.dim, &self.tr("Copy", "复制"))
-                        .clicked()
-                    {
-                        let text = self.source.clone();
-                        self.copy_to_clipboard(ui.ctx(), &text);
-                    }
-                    if self
-                        .icon_button(
-                            ui,
-                            Icon::Newline,
-                            26.0,
-                            t.dim,
-                            &self.tr("Delete newlines", "删除换行"),
-                        )
-                        .clicked()
-                    {
-                        self.source = lang::delete_newlines(&self.source);
-                        self.trigger_translate();
-                    }
-                    if self
-                        .icon_button(ui, Icon::Clear, 26.0, t.dim, &self.tr("Clear", "清空"))
-                        .clicked()
-                    {
-                        self.source.clear();
-                        self.committed.clear();
-                        self.detected.clear();
-                        self.results.clear();
-                    }
-                    if !self.detected.is_empty() {
-                        ui.add_space(4.0);
-                        self.chip(ui, &lang::lang_name(&self.detected, ui_zh));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self
-                            .primary_button(ui, &self.tr("Translate", "翻译"), 104.0)
-                            .clicked()
-                        {
-                            self.trigger_translate();
-                        }
-                    });
-                });
-            });
-    }
-
     fn result_card(&mut self, ui: &mut Ui, index: usize) {
         let t = self.theme;
         let card = self.results[index].clone_info();
@@ -1854,11 +1751,26 @@ impl PotApp {
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                // The source card and the result list share the body height: a
+                // divider between them sets `translate_source_ratio`, so long
+                // source text scrolls inside its own card instead of pushing the
+                // translations out of the window.
+                let mut reserved = 0.0;
+                if !self.cfg.hide_source {
+                    reserved += SPLITTER_H + 2.0;
+                }
+                if !self.cfg.hide_language {
+                    reserved += 43.0;
+                }
+                let body = (ui.available_height() - reserved).max(0.0);
                 if self.cfg.hide_source {
                     ui.add_space(2.0);
                 } else {
-                    self.source_card(ui);
-                    ui.add_space(8.0);
+                    let (lo, hi) = source_ratio_bounds(body);
+                    let ratio = self.cfg.translate_source_ratio.clamp(lo, hi);
+                    self.source_card(ui, body * ratio);
+                    ui.add_space(2.0);
+                    self.source_splitter(ui, body);
                 }
                 if !self.cfg.hide_language {
                     self.language_row(ui);
@@ -1887,6 +1799,194 @@ impl PotApp {
                         }
                     });
             });
+    }
+
+    /// Divider between the source card and the result list. Dragging it moves
+    /// the split; the ratio is stored so the next translation window opens with
+    /// the same proportion.
+    fn source_splitter(&mut self, ui: &mut Ui, body: f32) {
+        let width = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, SPLITTER_H), Sense::drag());
+        let active = resp.hovered() || resp.dragged();
+        if active {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            let handle =
+                Rect::from_center_size(rect.center(), Vec2::new(40.0, 3.0));
+            ui.painter().rect_filled(
+                handle,
+                CornerRadius::same(2),
+                self.theme.dim.gamma_multiply(0.75),
+            );
+        }
+        if resp.dragged() && body > 1.0 {
+            let (lo, hi) = source_ratio_bounds(body);
+            let next = (self.cfg.translate_source_ratio + resp.drag_delta().y / body).clamp(lo, hi);
+            if (next - self.cfg.translate_source_ratio).abs() > f32::EPSILON {
+                self.cfg.translate_source_ratio = next;
+                ui.ctx().request_repaint();
+            }
+        }
+        if resp.drag_stopped() {
+            self.cfg.save();
+        }
+    }
+
+    fn source_card(&mut self, ui: &mut Ui, height: f32) {
+        let t = self.theme;
+        let ui_zh = self.cfg.app_language == "zh_cn";
+        let width = ui.available_width();
+        let font_size = self.cfg.app_font_size;
+        let height = height.max(MIN_SOURCE_H);
+
+        ui.allocate_ui_with_layout(
+            Vec2::new(width, height),
+            Layout::top_down(Align::Min),
+            |ui| {
+                Frame::new()
+                    .fill(t.c1)
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin {
+                        left: 12,
+                        right: 12,
+                        top: 10,
+                        bottom: 6,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width - 24.0);
+                        // The text area receives whatever the card has left after
+                        // the action row. A scroll area caps its height, so long
+                        // source text never pushes the translations out.
+                        let text_height = (height - 56.0).max(28.0);
+                        let hint = RichText::new(self.tr("Type text…", "输入文本…")).size(font_size);
+                        let enter = self.source_focused
+                            && ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                            });
+                        let focus_source = std::mem::take(&mut self.focus_source);
+                        let mut changed = false;
+                        let mut focused = self.source_focused;
+                        let mut submit = false;
+                        {
+                            let edit = egui::TextEdit::multiline(&mut self.source)
+                                .frame(Frame::new())
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(1)
+                                .hint_text(hint)
+                                .font(FontId::proportional(font_size))
+                                .margin(Margin::ZERO);
+                            egui::ScrollArea::vertical()
+                                .id_salt("source_text")
+                                .max_height(text_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let out = edit.show(ui);
+                                    let resp = &out.response;
+                                    focused = resp.has_focus();
+                                    changed = resp.changed();
+                                    if focus_source {
+                                        resp.request_focus();
+                                    }
+                                    if (resp.changed() || resp.gained_focus())
+                                        && let Some(range) = out.cursor_range
+                                    {
+                                        let caret = out
+                                            .galley
+                                            .pos_from_cursor(range.primary)
+                                            .translate(out.galley_pos.to_vec2());
+                                        ui.scroll_to_rect(
+                                            caret.expand(6.0),
+                                            Some(egui::Align::Center),
+                                        );
+                                    }
+                                });
+                        }
+                        self.source_focused = focused;
+                        if changed {
+                            self.last_edit = Some(Instant::now());
+                            self.detected.clear();
+                        }
+                        if enter {
+                            submit = true;
+                        }
+
+                        ui.horizontal(|ui| {
+                            let speaker = self.icon_button(
+                                ui,
+                                Icon::Speaker,
+                                26.0,
+                                t.dim,
+                                &self.tr("Speak", "朗读"),
+                            );
+                            if speaker.clicked() {
+                                let lang = if self.source_lang == "auto" {
+                                    if self.detected.is_empty() {
+                                        lang::detect(&self.source)
+                                    } else {
+                                        self.detected.clone()
+                                    }
+                                } else {
+                                    self.source_lang.clone()
+                                };
+                                self.speak(&self.source.clone(), &lang);
+                            }
+                            if self
+                                .icon_button(ui, Icon::Copy, 26.0, t.dim, &self.tr("Copy", "复制"))
+                                .clicked()
+                            {
+                                let text = self.source.clone();
+                                self.copy_to_clipboard(ui.ctx(), &text);
+                            }
+                            if self
+                                .icon_button(
+                                    ui,
+                                    Icon::Newline,
+                                    26.0,
+                                    t.dim,
+                                    &self.tr("Delete newlines", "删除换行"),
+                                )
+                                .clicked()
+                            {
+                                self.source = lang::delete_newlines(&self.source);
+                                self.trigger_translate();
+                            }
+                            if self
+                                .icon_button(
+                                    ui,
+                                    Icon::Clear,
+                                    26.0,
+                                    t.dim,
+                                    &self.tr("Clear", "清空"),
+                                )
+                                .clicked()
+                            {
+                                self.source.clear();
+                                self.committed.clear();
+                                self.detected.clear();
+                                self.results.clear();
+                            }
+                            if !self.detected.is_empty() {
+                                ui.add_space(4.0);
+                                self.chip(ui, &lang::lang_name(&self.detected, ui_zh));
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if self
+                                    .primary_button(
+                                        ui,
+                                        &self.tr("Translate", "翻译"),
+                                        104.0,
+                                    )
+                                    .clicked()
+                                {
+                                    self.trigger_translate();
+                                }
+                            });
+                        });
+                        if submit {
+                            self.trigger_translate();
+                        }
+                    });
+            },
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -4065,6 +4165,22 @@ pub fn settings_window_id() -> egui::ViewportId {
 
 /// Small invisible strips at the edges and corners let a frameless window be
 /// resized with the mouse (the original's windows are frameless too).
+/// Smallest source card height (text area plus its action row), smallest result
+/// list height and the divider height used by the translation window split.
+const MIN_SOURCE_H: f32 = 92.0;
+const MIN_RESULTS_H: f32 = 90.0;
+const SPLITTER_H: f32 = 8.0;
+
+/// Allowed share of the body height for the source card at a given body height.
+fn source_ratio_bounds(body: f32) -> (f32, f32) {
+    if body < MIN_SOURCE_H + MIN_RESULTS_H {
+        return (0.15, 0.85);
+    }
+    let lo = (MIN_SOURCE_H / body).clamp(0.10, 0.80);
+    let hi = (1.0 - MIN_RESULTS_H / body).clamp(lo, 0.85);
+    (lo, hi)
+}
+
 fn resize_grips(ctx: &egui::Context, _viewport: egui::ViewportId) {
     use egui::ResizeDirection as D;
     let screen = ctx.content_rect();
