@@ -1,0 +1,3 @@
+#!/bin/sh
+# AppImage entry point: run the bundled binary and pass every argument through.
+exec "$APPDIR/usr/bin/pot_translate" "$@"

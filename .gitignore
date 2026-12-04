@@ -2,5 +2,8 @@
 /shots
 /MECHANICS.md
 /mechanics.json
+/dist
+/AppDir
+*.AppImage
 *.log
 *.zip

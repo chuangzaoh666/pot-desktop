@@ -117,6 +117,25 @@ curl "127.0.0.1:60828/ocr_translate?screenshot=false"
 - Linux 需要 `wayland-client` 相关开发库；OCR 需要 `tesseract` 及对应语言包；截图需要 `grim` + `slurp`。
 - 软件渲染使用 `libGL`（Mesa），无需专有驱动。
 
+## 打包与版本
+
+本地生成 AppImage：
+
+```sh
+scripts/build-appimage.sh
+```
+
+产物在 `dist/`：`pot-rust_<版本>_x86_64.AppImage` 与同名 `.sha256`。脚本会下载 `appimagetool`、strip 二进制、打包桌面项与图标，并附带 GPLv3 许可证。
+
+版本规则：
+
+- `X.Y.Z`：功能或修复足够的正式更新，推送 `vX.Y.Z` 标签后由 GitHub Actions 发布 Release。
+- `X.Y.Z-N`：日常小优化，作为预发布记录；标签同样触发构建，Release 标记为 Pre-release。
+
+推送到 `pot-rs` 分支时，Actions 只生成构建产物（Artifact），不会发布 Release；`Cargo.toml` 的版本必须与标签一致，否则构建失败。
+
+AppImage 不打包系统库，运行需要：Mesa（`libGL`）、`libwayland`、`libxkbcommon`；OCR 另需 `tesseract` 及语言包。直接执行 AppImage 需要 `libfuse2`（Arch 包名 `fuse2`），没有 FUSE 时可用 `APPIMAGE_EXTRACT_AND_RUN=1 ./pot-rust_*.AppImage`。
+
 ## 许可证
 
 pot-rust 是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证第 3 版（GPL-3.0-only）重新分发和/或修改本程序。
