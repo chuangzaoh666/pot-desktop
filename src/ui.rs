@@ -518,10 +518,12 @@ impl PotApp {
             from.clone()
         };
         self.detected = detected.clone();
-        let mut target = self.target_lang.clone();
-        if from == "auto" && target == detected {
-            target = self.cfg.translate_second_language.clone();
-        }
+        let target = lang::resolve_target(
+            &from,
+            &self.target_lang,
+            &detected,
+            &self.cfg.translate_second_language,
+        );
         self.committed = text.clone();
         self.request += 1;
         let request = self.request;

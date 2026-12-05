@@ -270,7 +270,7 @@ pub fn detect(text: &str) -> String {
         return "en".into();
     }
     match DETECTOR.detect_language_of(trimmed) {
-        Some(Chinese) => "zh_cn",
+        Some(Chinese) => chinese_script(trimmed),
         Some(Japanese) => "ja",
         Some(English) => "en",
         Some(Korean) => "ko",
@@ -296,6 +296,30 @@ pub fn detect(text: &str) -> String {
     .to_string()
 }
 
+/// Simplified/Traditional split for text lingua already classified as Chinese.
+/// `is_hans_confidence` is NaN when neither table matched (for example `中文`
+/// alone); the old behaviour, Simplified, is kept in that case.
+fn chinese_script(text: &str) -> &'static str {
+    if zhconv::is_hans_confidence(text) < 0.5 {
+        "zh_tw"
+    } else {
+        "zh_cn"
+    }
+}
+
+/// Target language for a request. The original switches to the second language
+/// when the detected source equals the target, so Simplified input with a
+/// Simplified target becomes English. Detection now tells Traditional from
+/// Simplified, so Traditional input with a Simplified target keeps Simplified
+/// and the service converts it instead of translating it to English.
+pub fn resolve_target(from: &str, target: &str, detected: &str, second: &str) -> String {
+    if from == "auto" && target == detected {
+        second.to_string()
+    } else {
+        target.to_string()
+    }
+}
+
 /// "Delete newline": joins hyphenated line breaks and collapses whitespace.
 pub fn delete_newlines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -313,4 +337,25 @@ pub fn delete_newlines(text: &str) -> String {
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_traditional_from_simplified() {
+        assert_eq!(detect("這是繁體中文的測試，請把它變成簡體中文。"), "zh_tw");
+        assert_eq!(detect("这是简体中文的测试，请把它变成繁体中文。"), "zh_cn");
+        // Shared-only text has no evidence either way and stays Simplified.
+        assert_eq!(detect("中文"), "zh_cn");
+    }
+
+    #[test]
+    fn keeps_the_simplified_target_for_traditional_input() {
+        assert_eq!(resolve_target("auto", "zh_cn", "zh_tw", "en"), "zh_cn");
+        assert_eq!(resolve_target("auto", "zh_cn", "zh_cn", "en"), "en");
+        assert_eq!(resolve_target("zh_tw", "zh_cn", "zh_tw", "en"), "zh_cn");
+        assert_eq!(resolve_target("auto", "zh_tw", "zh_tw", "en"), "en");
+    }
 }

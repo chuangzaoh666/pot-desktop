@@ -531,10 +531,12 @@ fn main() {
 fn translate_cli(text: &str) -> i32 {
     let cfg = Config::load();
     let detected = lang::detect(text);
-    let mut target = cfg.translate_target_language.clone();
-    if cfg.translate_source_language == "auto" && target == detected {
-        target = cfg.translate_second_language.clone();
-    }
+    let target = lang::resolve_target(
+        &cfg.translate_source_language,
+        &cfg.translate_target_language,
+        &detected,
+        &cfg.translate_second_language,
+    );
     let from = if cfg.translate_source_language == "auto" {
         "auto"
     } else {

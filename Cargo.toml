@@ -1,6 +1,6 @@
 [package]
 name = "pot_translate"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "A cross-platform translation and OCR tool rebuilt in Rust with egui"
@@ -48,6 +48,9 @@ tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"] 
 ureq = "2"
 urlencoding = "2.1.3"
 zip = { version = "9.1.0", default-features = false, features = ["deflate"] }
+# Script detection for Chinese: the MediaWiki hans/hant tables let `detect`
+# tell Traditional from Simplified without the regional phrase tables.
+zhconv = { version = "0.4.2", default-features = false, features = ["mediawiki-hans", "mediawiki-hant", "compress"] }
 
 # The click-outside guard speaks Wayland's wlr-layer-shell, so it is built on
 # Linux only; Windows and macOS use the normal window blur instead.
