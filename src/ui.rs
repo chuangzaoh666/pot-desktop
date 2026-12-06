@@ -250,6 +250,9 @@ impl PotApp {
         // store map's length, not the file's presence.
         let fresh_config = Config::is_first_run();
         let mut cfg = Config::load();
+        // A crash during OCR leaves the marker behind; a fresh process is never
+        // busy, and the screenshot shortcut checks this file before it starts.
+        let _ = std::fs::remove_file(ocr_busy_marker());
         if std::env::var_os("POT_DEBUG").is_some() {
             eprintln!("config loaded");
         }
@@ -682,6 +685,7 @@ impl PotApp {
             return;
         }
         self.ocr_busy = true;
+        set_ocr_busy_marker(true);
         // Get the translation window out of the way of the region the person selects.
         self.hide_translate(ctx);
         let tx = self.tx.clone();
@@ -712,6 +716,7 @@ impl PotApp {
             return;
         }
         self.ocr_busy = true;
+        set_ocr_busy_marker(true);
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let language = self.cfg.recognize_language.clone();
@@ -1052,6 +1057,7 @@ impl PotApp {
                         eprintln!("ocr outcome: {outcome:?}");
                     }
                     self.ocr_busy = false;
+                    set_ocr_busy_marker(false);
                     match outcome {
                         Ok(text) => {
                             let text = if self.cfg.recognize_delete_newline {
@@ -4172,6 +4178,25 @@ pub fn settings_window_id() -> egui::ViewportId {
 const MIN_SOURCE_H: f32 = 92.0;
 const MIN_RESULTS_H: f32 = 90.0;
 const SPLITTER_H: f32 = 8.0;
+
+/// Busy marker shared with `pot-rs-screenshot-translate`. The external script
+/// creates the region before it asks the app to read it; while this file
+/// exists a second Alt+E must not open another selection window.
+pub fn ocr_busy_marker() -> std::path::PathBuf {
+    crate::config::cache_dir().join("ocr.busy")
+}
+
+fn set_ocr_busy_marker(busy: bool) {
+    let path = ocr_busy_marker();
+    if busy {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, b"1");
+    } else {
+        let _ = std::fs::remove_file(&path);
+    }
+}
 
 /// Allowed share of the body height for the source card at a given body height.
 fn source_ratio_bounds(body: f32) -> (f32, f32) {
