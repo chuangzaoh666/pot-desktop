@@ -471,17 +471,32 @@ impl Dispatch<WlPointer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Button {
-            button: _,
-            state: press,
-            ..
-        } = event
-        {
-            if let WEnum::Value(wl_pointer::ButtonState::Pressed) = press {
-                if !state.surfaces.is_empty() {
-                    (state.click)();
+        match event {
+            wl_pointer::Event::Enter { surface_x, surface_y, .. } => {
+                if std::env::var_os("POT_DEBUG").is_some() {
+                    eprintln!("guard enter {surface_x:.1},{surface_y:.1}");
                 }
             }
+            wl_pointer::Event::Leave { .. } => {
+                if std::env::var_os("POT_DEBUG").is_some() {
+                    eprintln!("guard leave");
+                }
+            }
+            wl_pointer::Event::Button {
+                button: _,
+                state: press,
+                ..
+            } => {
+                if std::env::var_os("POT_DEBUG").is_some() {
+                    eprintln!("guard button {press:?}");
+                }
+                if let WEnum::Value(wl_pointer::ButtonState::Pressed) = press {
+                    if !state.surfaces.is_empty() {
+                        (state.click)();
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

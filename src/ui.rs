@@ -193,6 +193,13 @@ pub struct PotApp {
     quitting: bool,
     start_hidden: bool,
     blur_since: Option<Instant>,
+    /// Time of the last pointer press delivered to the translation window.
+    /// Clicking inside the window can briefly report the viewport as unfocused
+    /// under XWayland; such a click must never trigger the blur-to-hide path.
+    inside_press_at: Option<Instant>,
+    /// Set when a blur immediately follows an inside click; stays true until the
+    /// window regains focus or an outside click hides it.
+    blur_from_inside: bool,
     shown_at: Instant,
     was_focused: bool,
     focus_cmd_at: Instant,
@@ -380,6 +387,8 @@ impl PotApp {
             quitting: false,
             start_hidden: hidden,
             blur_since: None,
+            inside_press_at: None,
+            blur_from_inside: false,
             shown_at: Instant::now(),
             was_focused: false,
             focus_cmd_at: Instant::now() - Duration::from_secs(5),
@@ -800,6 +809,8 @@ impl PotApp {
         self.translate_focus = true;
         self.needs_root_pass = true;
         self.blur_since = None;
+        self.blur_from_inside = false;
+        self.inside_press_at = None;
         self.shown_at = Instant::now();
         self.focus_cmd_at = Instant::now();
         self.was_focused = false;
@@ -4072,10 +4083,20 @@ impl PotApp {
         // moment to deliver focus to a newly opened window, so the first 600 ms
         // ignore blur and re-ask for focus.
         if self.visible && self.shot.path.is_none() && !embedded {
-            let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+            let (focused, inside_press, pointer_down) = ctx.input(|i| {
+                (
+                    i.viewport().focused.unwrap_or(true),
+                    i.pointer.any_pressed(),
+                    i.pointer.any_down(),
+                )
+            });
+            if inside_press {
+                self.inside_press_at = Some(Instant::now());
+            }
             if focused {
                 self.was_focused = true;
                 self.blur_since = None;
+                self.blur_from_inside = false;
             } else {
                 if self.shown_at.elapsed() < Duration::from_millis(600)
                     && self.focus_cmd_at.elapsed() > Duration::from_millis(120)
@@ -4086,22 +4107,38 @@ impl PotApp {
                 let close_on_blur = !self.cfg.translate_always_on_top
                     && (self.cfg.translate_close_on_blur
                         || (self.ocr_result_open && self.cfg.recognize_close_on_blur));
+                // A press inside the window is never a blur-to-hide: the focus
+                // hand-off under XWayland can report unfocused for a moment right
+                // after the click. Outside clicks arrive through the click guard
+                // (or a real focus change once the button is up).
+                let inside_click = self
+                    .inside_press_at
+                    .map(|at| at.elapsed() < Duration::from_millis(500))
+                    .unwrap_or(false);
                 if close_on_blur
                     && self.was_focused
                     && self.tray_active
                     && self.shown_at.elapsed() > Duration::from_millis(600)
                 {
-                    let since = *self.blur_since.get_or_insert_with(Instant::now);
-                    let waited = since.elapsed();
-                    if std::env::var_os("POT_DEBUG").is_some() {
-                        eprintln!("blur waiting {waited:?}");
-                    }
-                    if waited >= Duration::from_millis(crate::mechanics::BLUR_CLOSE_MS) {
-                        self.hide_translate(ctx);
+                    if inside_click || pointer_down || self.blur_from_inside {
+                        if inside_click || pointer_down {
+                            self.blur_from_inside = true;
+                        }
+                        self.blur_since = None;
+                        ctx.request_repaint_after(Duration::from_millis(120));
                     } else {
-                        ctx.request_repaint_after(
-                            Duration::from_millis(crate::mechanics::BLUR_CLOSE_MS) - waited,
-                        );
+                        let since = *self.blur_since.get_or_insert_with(Instant::now);
+                        let waited = since.elapsed();
+                        if std::env::var_os("POT_DEBUG").is_some() {
+                            eprintln!("blur waiting {waited:?}");
+                        }
+                        if waited >= Duration::from_millis(crate::mechanics::BLUR_CLOSE_MS) {
+                            self.hide_translate(ctx);
+                        } else {
+                            ctx.request_repaint_after(
+                                Duration::from_millis(crate::mechanics::BLUR_CLOSE_MS) - waited,
+                            );
+                        }
                     }
                 }
             }
