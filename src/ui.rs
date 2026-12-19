@@ -891,8 +891,10 @@ impl PotApp {
     /// blur the original gets from the window manager.
     #[cfg(target_os = "linux")]
     fn sync_click_guard(&mut self, ctx: &egui::Context, embedded: bool) {
-        let close_on_blur = self.cfg.translate_close_on_blur
-            || (self.ocr_result_open && self.cfg.recognize_close_on_blur);
+        // Pinned (always on top) suppresses blur closing, like the original.
+        let close_on_blur = !self.cfg.translate_always_on_top
+            && (self.cfg.translate_close_on_blur
+                || (self.ocr_result_open && self.cfg.recognize_close_on_blur));
         // With a modifier held the person is likely asking the compositor to
         // move or resize the window (niri: Mod + right-drag).  The overlay must
         // not be in the way of that grab, so it is removed for the whole time a
@@ -1106,8 +1108,9 @@ impl PotApp {
                         eprintln!("outside click (visible={})", self.visible);
                     }
                     if self.visible && self.shot.path.is_none() {
-                        let close_on_blur = self.cfg.translate_close_on_blur
-                            || (self.ocr_result_open && self.cfg.recognize_close_on_blur);
+                        let close_on_blur = !self.cfg.translate_always_on_top
+                            && (self.cfg.translate_close_on_blur
+                                || (self.ocr_result_open && self.cfg.recognize_close_on_blur));
                         if close_on_blur {
                             self.hide_translate(ctx);
                         }
@@ -1383,13 +1386,13 @@ impl PotApp {
             |ui| {
                 if settings {
                     if self
-                        .icon_button(ui, Icon::ArrowLeft, 30.0, t.dim, "Back")
+                        .icon_button(ui, Icon::ArrowLeft, 30.0, t.dim, &self.tr("Back", "返回"))
                         .clicked()
                     {
                         self.close_settings(ui.ctx());
                     }
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Settings").size(15.0).color(t.fg));
+                    ui.label(RichText::new(self.tr("Settings", "设置")).size(15.0).color(t.fg));
                 } else {
                     let pin_on = self.cfg.translate_always_on_top;
                     let pin = self.icon_button(
@@ -1397,12 +1400,18 @@ impl PotApp {
                         Icon::Pin,
                         30.0,
                         if pin_on { t.primary } else { t.dim },
-                        "Always on top",
+                        &self.tr("Always on top", "窗口置顶"),
                     );
                     // rotate the pin glyph 45° by drawing it ourselves; simple visual toggle
                     if pin.clicked() {
                         self.cfg.translate_always_on_top = !pin_on;
                         self.cfg.save();
+                        if self.cfg.translate_always_on_top {
+                            // A pinned window must not be hidden by an outside click;
+                            // drop the click guard and any blur timer right away.
+                            self.hide_click_guard();
+                            self.blur_since = None;
+                        }
                         ui.ctx()
                             .send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                                 if self.cfg.translate_always_on_top {
@@ -1425,7 +1434,7 @@ impl PotApp {
                 let _ = drag_rect;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self
-                        .icon_button(ui, Icon::Close, 28.0, t.dim, "Close to tray")
+                        .icon_button(ui, Icon::Close, 28.0, t.dim, &self.tr("Close to tray", "关闭到托盘"))
                         .clicked()
                     {
                         if settings {
@@ -1438,7 +1447,7 @@ impl PotApp {
                     }
                     if !settings {
                         if self
-                            .icon_button(ui, Icon::Gear, 28.0, t.dim, "Settings")
+                            .icon_button(ui, Icon::Gear, 28.0, t.dim, &self.tr("Settings", "设置"))
                             .clicked()
                         {
                             self.open_settings(ui.ctx());
@@ -1448,7 +1457,7 @@ impl PotApp {
                             Icon::Camera,
                             28.0,
                             if self.ocr_busy { t.primary } else { t.dim },
-                            "Screenshot translate",
+                            &self.tr("Screenshot translate", "截图翻译"),
                         );
                         if camera.clicked() {
                             self.run_ocr(ui.ctx(), false);
@@ -1460,17 +1469,18 @@ impl PotApp {
                                 Icon::Clipboard,
                                 28.0,
                                 if listening { t.primary } else { t.dim },
-                                "Clipboard monitor",
+                                &self.tr("Clipboard monitor", "剪贴板监听"),
                             )
                             .clicked()
                         {
                             self.cfg.clipboard_monitor = !listening;
                             self.cfg.save();
-                            self.show_toast(if self.cfg.clipboard_monitor {
-                                "Clipboard monitor on"
+                            let msg = if self.cfg.clipboard_monitor {
+                                self.tr("Clipboard monitor on", "已开启剪贴板监听")
                             } else {
-                                "Clipboard monitor off"
-                            });
+                                self.tr("Clipboard monitor off", "已关闭剪贴板监听")
+                            };
+                            self.show_toast(&msg);
                         }
                     }
                 });
@@ -1539,7 +1549,7 @@ impl PotApp {
                     let combo_w = ((ui.available_width() - 40.0) / 2.0).max(90.0);
                     self.language_combo(ui, "source_language", combo_w, true);
                     if self
-                        .icon_button(ui, Icon::Swap, 28.0, t.dim, "Swap languages")
+                        .icon_button(ui, Icon::Swap, 28.0, t.dim, &self.tr("Swap languages", "交换语言"))
                         .clicked()
                     {
                         if self.source_lang != "auto" {
@@ -2701,6 +2711,10 @@ impl PotApp {
             ) {
                 self.cfg.translate_always_on_top = top;
                 self.cfg.save();
+                if top {
+                    self.hide_click_guard();
+                    self.blur_since = None;
+                }
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::WindowLevel(if top {
                         egui::WindowLevel::AlwaysOnTop
@@ -4069,8 +4083,9 @@ impl PotApp {
                     self.focus_cmd_at = Instant::now();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
-                let close_on_blur = self.cfg.translate_close_on_blur
-                    || (self.ocr_result_open && self.cfg.recognize_close_on_blur);
+                let close_on_blur = !self.cfg.translate_always_on_top
+                    && (self.cfg.translate_close_on_blur
+                        || (self.ocr_result_open && self.cfg.recognize_close_on_blur));
                 if close_on_blur
                     && self.was_focused
                     && self.tray_active
@@ -4092,7 +4107,7 @@ impl PotApp {
             }
         }
         self.toast(ctx);
-        if self.visible && self.cfg.translate_close_on_blur {
+        if self.visible && self.cfg.translate_close_on_blur && !self.cfg.translate_always_on_top {
             ctx.request_repaint_after(Duration::from_millis(crate::mechanics::BLUR_CLOSE_MS));
         }
         self.sync_click_guard(ctx, embedded);
