@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const KINDS: [&str; 4] = ["translate", "recognize", "tts", "collection"];
 
@@ -121,7 +121,30 @@ impl Plugin {
 }
 
 
-pub fn list_kind(kind: &str) -> Vec<Plugin> {
+struct PluginCacheData {
+    by_kind: Vec<Vec<Plugin>>,
+}
+
+struct PluginCache {
+    at: Instant,
+    data: Arc<PluginCacheData>,
+}
+
+static PLUGIN_CACHE: OnceLock<Mutex<Option<PluginCache>>> = OnceLock::new();
+const PLUGIN_CACHE_TTL: Duration = Duration::from_secs(2);
+
+/// Drops the cached plugin metadata. Called after install/remove/restore so the
+/// next UI frame sees the change immediately; external folder changes are picked
+/// up by the short cache TTL.
+pub fn invalidate_cache() {
+    if let Some(cache) = PLUGIN_CACHE.get() {
+        if let Ok(mut slot) = cache.lock() {
+            *slot = None;
+        }
+    }
+}
+
+fn load_kind(kind: &str) -> Vec<Plugin> {
     let dir = kind_dir(kind);
     let mut plugins = read_kind_dir(&dir, true);
     if plugins.is_empty() {
@@ -133,6 +156,44 @@ pub fn list_kind(kind: &str) -> Vec<Plugin> {
     }
     plugins.sort_by_key(|p| p.title().to_lowercase());
     plugins
+}
+
+fn cache_data() -> Arc<PluginCacheData> {
+    let cache = PLUGIN_CACHE.get_or_init(|| Mutex::new(None));
+    let Ok(mut slot) = cache.lock() else {
+        return Arc::new(PluginCacheData {
+            by_kind: KINDS.iter().map(|kind| load_kind(kind)).collect(),
+        });
+    };
+    if let Some(snapshot) = slot.as_ref() {
+        if snapshot.at.elapsed() < PLUGIN_CACHE_TTL {
+            return Arc::clone(&snapshot.data);
+        }
+    }
+    let data = Arc::new(PluginCacheData {
+        by_kind: KINDS.iter().map(|kind| load_kind(kind)).collect(),
+    });
+    *slot = Some(PluginCache {
+        at: Instant::now(),
+        data: Arc::clone(&data),
+    });
+    data
+}
+
+fn cached_plugins() -> Vec<Plugin> {
+    cache_data()
+        .by_kind
+        .iter()
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+pub fn list_kind(kind: &str) -> Vec<Plugin> {
+    let Some(index) = KINDS.iter().position(|k| *k == kind) else {
+        return Vec::new();
+    };
+    cache_data().by_kind.get(index).cloned().unwrap_or_default()
 }
 
 fn read_kind_dir(dir: &Path, clean: bool) -> Vec<Plugin> {
@@ -185,7 +246,7 @@ fn read_plugin_dir(dir: &Path, path: PathBuf) -> Option<Plugin> {
 }
 
 pub fn installed() -> Vec<Plugin> {
-    KINDS.iter().flat_map(|k| list_kind(k)).collect()
+    cached_plugins()
 }
 
 /// The builtin service names `pot::config::init_config` (`0x627560`) writes
@@ -334,7 +395,14 @@ pub fn is_plugin_key(key: &str) -> bool {
 
 pub fn find_any(key: &str) -> Option<Plugin> {
     let name = service_name(key);
-    if let Some(plugin) = installed().into_iter().find(|p| p.name == name) {
+    let data = cache_data();
+    if let Some(plugin) = data
+        .by_kind
+        .iter()
+        .flatten()
+        .find(|p| p.name == name)
+        .cloned()
+    {
         return Some(plugin);
     }
     // A matching plugin may live only in NeoPot's folder even when this
@@ -423,6 +491,7 @@ pub fn install(paths: &[PathBuf]) -> Result<usize, String> {
         }
         count += 1;
     }
+    invalidate_cache();
     Ok(count)
 }
 
@@ -434,7 +503,9 @@ pub fn remove(kind: &str, name: &str) -> Result<(), String> {
     if !dir.exists() {
         return Err(format!("{name} is not installed"));
     }
-    std::fs::remove_dir_all(&dir).map_err(|e| format!("{e}"))
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("{e}"))?;
+    invalidate_cache();
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -764,6 +835,7 @@ fn run(
     let _ = std::fs::create_dir_all(&cache);
     let plugin_dir = plugin.dir.clone();
     let resolve = resolver(plugin);
+    let http_agent = Arc::new(build_http_agent(proxy.clone()));
     let dbs: Arc<Mutex<BTreeMap<i64, rusqlite::Connection>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let next_db = Arc::new(Mutex::new(1i64));
     let config_json = serde_json::to_string(config).unwrap_or_else(|_| "{}".into());
@@ -782,13 +854,14 @@ fn run(
             let globals = ctx.globals();
             let natives = Object::new(ctx.clone()).map_err(|e| err_text(&e))?;
 
-            // HTTP used by utils.tauriFetch / utils.http.fetch.
-            let http_proxy = proxy.clone();
+            // HTTP used by utils.tauriFetch / utils.http.fetch. Reuse one agent
+            // per plugin call so repeated fetches keep connections alive.
+            let plugin_agent = http_agent.clone();
             natives
                 .set(
                     "http",
                     Function::new(ctx.clone(), move |request: String| -> String {
-                        http_request(&request, http_proxy.clone())
+                        http_request(&request, &plugin_agent)
                     })
                     .map_err(|e| err_text(&e))?,
                 )
@@ -1243,7 +1316,20 @@ fn encode_pairs(map: &BTreeMap<String, String>) -> String {
         .join("&")
 }
 
-fn http_request(request: &str, proxy: Option<(String, u16)>) -> String {
+fn build_http_agent(proxy: Option<(String, u16)>) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(30))
+        .timeout_write(Duration::from_secs(30));
+    if let Some((host, port)) = proxy {
+        if let Ok(p) = ureq::Proxy::new(format!("http://{host}:{port}")) {
+            builder = builder.proxy(p);
+        }
+    }
+    builder.build()
+}
+
+fn http_request(request: &str, agent: &ureq::Agent) -> String {
     #[derive(Deserialize)]
     struct Request {
         #[serde(default)]
@@ -1277,16 +1363,6 @@ fn http_request(request: &str, proxy: Option<(String, u16)>) -> String {
             url.push_str(&encoded);
         }
     }
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout_read(Duration::from_secs(30))
-        .timeout_write(Duration::from_secs(30));
-    if let Some((host, port)) = proxy {
-        if let Ok(p) = ureq::Proxy::new(format!("http://{host}:{port}")) {
-            builder = builder.proxy(p);
-        }
-    }
-    let agent = builder.build();
     let method = if req.method.is_empty() {
         "GET".to_string()
     } else {

@@ -34,8 +34,8 @@ fn crop_image(src: &Path, dst: &Path, rect: Rect) -> Result<(), String> {
     if rect.w == 0 || rect.h == 0 {
         return Err("Screenshot cancelled".into());
     }
-    let (width, height) =
-        image::image_dimensions(src).map_err(|e| format!("Cannot read {}: {e}", src.display()))?;
+    let image = image::open(src).map_err(|e| format!("Cannot read {}: {e}", src.display()))?;
+    let (width, height) = (image.width(), image.height());
     let right = rect
         .x
         .checked_add(rect.w)
@@ -53,7 +53,6 @@ fn crop_image(src: &Path, dst: &Path, rect: Rect) -> Result<(), String> {
             y = rect.y
         ));
     }
-    let image = image::open(src).map_err(|e| format!("Cannot read {}: {e}", src.display()))?;
     image
         .crop_imm(rect.x, rect.y, rect.w, rect.h)
         .save_with_format(dst, image::ImageFormat::Png)
@@ -148,11 +147,10 @@ fn have(program: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
-        Command::new("sh")
-            .arg("-c")
-            .arg(format!("command -v {program}"))
-            .output()
-            .map(|o| o.status.success())
+        std::env::var_os("PATH")
+            .map(|paths| {
+                std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
+            })
             .unwrap_or(false)
     }
 }

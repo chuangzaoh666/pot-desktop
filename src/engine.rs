@@ -400,7 +400,7 @@ fn local_translate(text: &str, from: &str, to: &str, detected: &str) -> Result<S
         let mut i = 0;
         while i < words.len() {
             let mut matched = false;
-            for len in (2..=3).rev() {
+            for len in (1..=3).rev() {
                 if i + len <= words.len() {
                     let candidate = words[i..i + len].join(" ");
                     if let Some((_, v)) = EN_ZH_PHRASES.iter().find(|(k, _)| *k == candidate) {
@@ -490,6 +490,14 @@ mod tests {
             local_translate("good morning friend", "en", "zh_cn", "en")
                 .unwrap()
                 .contains("早上好")
+        );
+    }
+
+    #[test]
+    fn local_single_word_phrase() {
+        assert_eq!(
+            local_translate("thanks", "en", "zh_cn", "en").unwrap(),
+            "谢谢"
         );
     }
 }

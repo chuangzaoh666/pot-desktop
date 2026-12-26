@@ -12,16 +12,30 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Id,
     Layout, Margin, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
 // Theme
 // ---------------------------------------------------------------------------
+
+static CURRENT_DARK: AtomicBool = AtomicBool::new(true);
+static CURRENT_FONT_SIZE: AtomicU32 = AtomicU32::new(16.0f32.to_bits());
+
+pub(super) fn is_dark_mode() -> bool {
+    CURRENT_DARK.load(Ordering::Relaxed)
+}
+
+/// Scales a design-time UI font size (based on 16 px) by the current app font
+/// size setting, so every custom-painted label follows the font-size control.
+pub(super) fn fs(size: f32) -> f32 {
+    let base = f32::from_bits(CURRENT_FONT_SIZE.load(Ordering::Relaxed));
+    size * (base / 16.0)
+}
 
 #[derive(Clone, Copy)]
 struct Theme {
@@ -173,7 +187,8 @@ pub struct PotApp {
     wake: egui::Context,
 
     history: Vec<HistoryEntry>,
-    history_query: String,
+    /// Debounce timestamp for writing history.json after a burst of results.
+    history_save_at: Option<Instant>,
 
     toast: Option<(String, Instant)>,
     ocr_busy: bool,
@@ -212,17 +227,16 @@ pub struct PotApp {
     last_saved_size: Option<(f32, f32)>,
 
     server_status: String,
-    tesseract_ok: bool,
-    backup_status: String,
-    plugin_path: String,
-    plugin_status: String,
 
     shot: Shot,
     neo: neo::NeoState,
     applied_font_size: f32,
-    applied_font: String,
-    applied_fallback_font: String,
+    applied_ui_fonts: Vec<String>,
+    applied_source_fonts: Vec<String>,
+    applied_target_fonts: Vec<String>,
     applied_font_weight: String,
+    applied_source_weight: String,
+    applied_target_weight: String,
     applied_ui_scale: f32,
     started: bool,
     /// The original's `config_window` centers the settings window after setting
@@ -285,11 +299,19 @@ impl PotApp {
         if screenshot.is_some() {
             cfg.transparent = false;
             cfg.history_disable = true;
-            cfg.app_theme = "dark".into();
+            cfg.app_theme = match std::env::var("POT_SHOT_THEME").as_deref() {
+                Ok("light") => "light".into(),
+                _ => "dark".into(),
+            };
             // The saved picture is the original's 800x600 drawing at 100 %; the
             // person's zoom setting would enlarge every row and make the picture
-            // incomparable with the reference. It is never written back.
-            cfg.app_ui_scale = 100.0;
+            // incomparable with the reference. POT_SHOT_UI_SCALE lets the layout
+            // tests exercise the zoomed pages without touching real config.
+            cfg.app_ui_scale = std::env::var("POT_SHOT_UI_SCALE")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok())
+                .unwrap_or(100.0)
+                .clamp(80.0, 150.0);
             if std::env::var_os("POT_SHOT_LANG").is_none() {
                 cfg.app_language = "zh_cn".into();
             }
@@ -323,14 +345,17 @@ impl PotApp {
                 .map(|t| t == egui::Theme::Dark)
                 .unwrap_or(true),
         };
-        install_fonts(
+        let (ui_fonts, source_fonts, target_fonts) = effective_font_stacks(&cfg);
+        ensure_fonts(
             &cc.egui_ctx,
-            dark,
-            cfg.app_font_size,
-            &cfg.app_font,
-            &cfg.app_fallback_font,
+            &ui_fonts,
+            &source_fonts,
+            &target_fonts,
             &cfg.app_font_weight,
+            &cfg.translate_source_font_weight,
+            &cfg.translate_target_font_weight,
         );
+        apply_style(&cc.egui_ctx, dark, cfg.app_font_size);
         let (tx, rx) = channel();
         let (server_tx, server_rx) = channel::<ServerEvent>();
         let shot_mode = shot.path.is_some();
@@ -373,7 +398,7 @@ impl PotApp {
             server_tx: server_tx.clone(),
             wake: cc.egui_ctx.clone(),
             history: crate::config::load_history(),
-            history_query: String::new(),
+            history_save_at: None,
             toast: None,
             ocr_busy: false,
             tts_busy: false,
@@ -397,16 +422,15 @@ impl PotApp {
             needs_root_pass: true,
             last_saved_size: None,
             server_status: String::new(),
-            tesseract_ok: ocr::tesseract_available(),
-            backup_status: String::new(),
-            plugin_path: String::new(),
-            plugin_status: String::new(),
             shot,
             neo: neo::NeoState::default(),
             applied_font_size: 16.0,
-            applied_font: String::new(),
-            applied_fallback_font: String::new(),
+            applied_ui_fonts: Vec::new(),
+            applied_source_fonts: Vec::new(),
+            applied_target_fonts: Vec::new(),
             applied_font_weight: String::new(),
+            applied_source_weight: String::new(),
+            applied_target_weight: String::new(),
             applied_ui_scale: 100.0,
             started: false,
             settings_centered: false,
@@ -420,9 +444,13 @@ impl PotApp {
             click_guard_query_at: Instant::now() - Duration::from_secs(10),
         };
         app.applied_font_size = app.cfg.app_font_size;
-        app.applied_font = app.cfg.app_font.clone();
-        app.applied_fallback_font = app.cfg.app_fallback_font.clone();
+        let (ui_fonts, source_fonts, target_fonts) = effective_font_stacks(&app.cfg);
+        app.applied_ui_fonts = ui_fonts;
+        app.applied_source_fonts = source_fonts;
+        app.applied_target_fonts = target_fonts;
         app.applied_font_weight = app.cfg.app_font_weight.clone();
+        app.applied_source_weight = app.cfg.translate_source_font_weight.clone();
+        app.applied_target_weight = app.cfg.translate_target_font_weight.clone();
         app.applied_ui_scale = app.cfg.app_ui_scale;
         let scale = (app.cfg.app_ui_scale / 100.0).clamp(0.8, 1.5);
         cc.egui_ctx.set_zoom_factor(scale);
@@ -552,13 +580,14 @@ impl PotApp {
             self.show_toast("Enable a translation service in Settings → Service");
             return;
         }
+        let cfg = Arc::new(self.cfg.clone());
         for engine_key in self.cfg.translate_engines.clone() {
             let tx = self.tx.clone();
             let text = text.clone();
             let from = from.clone();
             let target = target.clone();
             let detected = detected.clone();
-            let cfg = self.cfg.clone();
+            let cfg = Arc::clone(&cfg);
             let wake = self.wake.clone();
             std::thread::spawn(move || {
                 let outcome =
@@ -617,7 +646,9 @@ impl PotApp {
                     },
                 );
                 self.history.truncate(500);
-                crate::config::save_history(&self.history);
+                self.history_save_at =
+                    Some(Instant::now() + Duration::from_millis(400));
+                ctx.request_repaint_after(Duration::from_millis(400));
             }
             let first = self
                 .cfg
@@ -836,6 +867,7 @@ impl PotApp {
     }
 
     fn quit(&mut self, ctx: &egui::Context) {
+        self.flush_history_now();
         self.quitting = true;
         self.settings_open = false;
         if self.translate_open && self.shot.path.is_none() {
@@ -887,10 +919,6 @@ impl PotApp {
         }
     }
 
-
-    fn has_tray(&self) -> bool {
-        self.tray_active
-    }
 
     fn focus_window(&mut self, ctx: &egui::Context) {
         self.show_translate(ctx);
@@ -1225,6 +1253,25 @@ impl PotApp {
         }
     }
 
+    fn flush_history_if_due(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.history_save_at else {
+            return;
+        };
+        let now = Instant::now();
+        if now >= at {
+            self.history_save_at = None;
+            crate::config::save_history(&self.history);
+        } else {
+            ctx.request_repaint_after(at - now);
+        }
+    }
+
+    fn flush_history_now(&mut self) {
+        if self.history_save_at.take().is_some() {
+            crate::config::save_history(&self.history);
+        }
+    }
+
     fn poll_clipboard(&mut self, ctx: &egui::Context) {
         if !self.cfg.clipboard_monitor {
             return;
@@ -1262,6 +1309,7 @@ impl PotApp {
 
     fn apply_settings(&mut self, ctx: &egui::Context) {
         // theme
+        let previous_dark = self.dark;
         let dark = match self.cfg.app_theme.as_str() {
             "dark" => true,
             "light" => false,
@@ -1273,32 +1321,37 @@ impl PotApp {
         if dark != self.dark {
             self.dark = dark;
             self.theme = if dark { Theme::dark() } else { Theme::light() };
-            install_fonts(
+        }
+        let (ui_fonts, source_fonts, target_fonts) = effective_font_stacks(&self.cfg);
+        let fonts_changed = ui_fonts != self.applied_ui_fonts
+            || source_fonts != self.applied_source_fonts
+            || target_fonts != self.applied_target_fonts
+            || self.cfg.app_font_weight != self.applied_font_weight
+            || self.cfg.translate_source_font_weight != self.applied_source_weight
+            || self.cfg.translate_target_font_weight != self.applied_target_weight;
+        let size_changed = (self.cfg.app_font_size - self.applied_font_size).abs() > f32::EPSILON;
+        if fonts_changed {
+            self.applied_ui_fonts = ui_fonts;
+            self.applied_source_fonts = source_fonts;
+            self.applied_target_fonts = target_fonts;
+            self.applied_font_weight = self.cfg.app_font_weight.clone();
+            self.applied_source_weight = self.cfg.translate_source_font_weight.clone();
+            self.applied_target_weight = self.cfg.translate_target_font_weight.clone();
+            ensure_fonts(
                 ctx,
-                dark,
-                self.cfg.app_font_size,
-                &self.cfg.app_font,
-                &self.cfg.app_fallback_font,
+                &self.applied_ui_fonts,
+                &self.applied_source_fonts,
+                &self.applied_target_fonts,
                 &self.cfg.app_font_weight,
+                &self.cfg.translate_source_font_weight,
+                &self.cfg.translate_target_font_weight,
             );
         }
-        if (self.cfg.app_font_size - self.applied_font_size).abs() > f32::EPSILON
-            || self.cfg.app_font != self.applied_font
-            || self.cfg.app_fallback_font != self.applied_fallback_font
-            || self.cfg.app_font_weight != self.applied_font_weight
-        {
+        if dark != previous_dark || fonts_changed || size_changed {
             self.applied_font_size = self.cfg.app_font_size;
-            self.applied_font = self.cfg.app_font.clone();
-            self.applied_fallback_font = self.cfg.app_fallback_font.clone();
-            self.applied_font_weight = self.cfg.app_font_weight.clone();
-            install_fonts(
-                ctx,
-                self.dark,
-                self.cfg.app_font_size,
-                &self.cfg.app_font,
-                &self.cfg.app_fallback_font,
-                &self.cfg.app_font_weight,
-            );
+            // Reapplying the style only updates colours and text sizes; the
+            // font files are not read again for a theme or font-size change.
+            apply_style(ctx, self.dark, self.cfg.app_font_size);
         }
         if (self.cfg.app_ui_scale - self.applied_ui_scale).abs() > 0.01 {
             // The person asked that UI scale zoom the interface inside the
@@ -1348,28 +1401,28 @@ impl PotApp {
             irect.center() - Vec2::new(2.0, 4.0),
             Align2::CENTER_CENTER,
             "A",
-            FontId::proportional(9.0),
+            FontId::proportional(fs(9.0)),
             self.theme.primary_fg,
         );
         ui.painter().text(
             irect.center() + Vec2::new(3.0, 5.0),
             Align2::CENTER_CENTER,
             "文",
-            FontId::proportional(9.0),
+            FontId::proportional(fs(9.0)),
             self.theme.primary_fg,
         );
         ui.painter().text(
             rect.left_center() + Vec2::new(32.0, 0.0),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(14.0),
+            FontId::proportional(fs(14.0)),
             self.theme.primary_fg,
         );
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 
     fn chip(&self, ui: &mut Ui, text: &str) {
-        let font = FontId::proportional(11.0);
+        let font = FontId::proportional(fs(11.0));
         let galley = ui
             .painter()
             .layout_no_wrap(text.to_string(), font, self.theme.fg);
@@ -1403,7 +1456,7 @@ impl PotApp {
                         self.close_settings(ui.ctx());
                     }
                     ui.add_space(2.0);
-                    ui.label(RichText::new(self.tr("Settings", "设置")).size(15.0).color(t.fg));
+                    ui.label(RichText::new(self.tr("Settings", "设置")).size(fs(15.0)).color(t.fg));
                 } else {
                     let pin_on = self.cfg.translate_always_on_top;
                     let pin = self.icon_button(
@@ -1509,7 +1562,7 @@ impl PotApp {
         let mut new_value = current.clone();
         egui::ComboBox::from_id_salt(id)
             .width(width)
-            .selected_text(RichText::new(lang::lang_name(&current, ui_zh)).size(14.0))
+            .selected_text(RichText::new(lang::lang_name(&current, ui_zh)).size(fs(14.0)))
             .show_ui(ui, |ui| {
                 if source {
                     ui.selectable_value(
@@ -1625,14 +1678,14 @@ impl PotApp {
                     badge.center(),
                     Align2::CENTER_CENTER,
                     service_badge,
-                    FontId::proportional(11.0),
+                    FontId::proportional(fs(11.0)),
                     Color32::WHITE,
                 );
                 ui.painter().text(
                     rect.left_center() + Vec2::new(34.0, 0.0),
                     Align2::LEFT_CENTER,
                     &service_name,
-                    FontId::proportional(14.0),
+                    FontId::proportional(fs(14.0)),
                     t.fg,
                 );
                 paint_icon(
@@ -1673,7 +1726,7 @@ impl PotApp {
                                         ui.add_space(2.0);
                                         ui.label(
                                             RichText::new(self.tr("Translating…", "翻译中…"))
-                                                .size(13.0)
+                                                .size(fs(13.0))
                                                 .color(t.dim),
                                         );
                                     });
@@ -1682,7 +1735,8 @@ impl PotApp {
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(text.as_str())
-                                                .size(self.cfg.app_font_size)
+                                                .size(self.cfg.translate_target_font_size.clamp(8.0, 48.0))
+                                                .family(target_font_family())
                                                 .color(t.fg),
                                         )
                                         .wrap()
@@ -1693,7 +1747,7 @@ impl PotApp {
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(clip(err, 320))
-                                                .size(13.0)
+                                                .size(fs(13.0))
                                                 .color(t.danger),
                                         )
                                         .wrap()
@@ -1757,7 +1811,11 @@ impl PotApp {
                                             },
                                         );
                                         self.history.truncate(500);
-                                        crate::config::save_history(&self.history);
+                                        self.history_save_at =
+                                            Some(Instant::now() + Duration::from_millis(400));
+                                        ui.ctx().request_repaint_after(
+                                            Duration::from_millis(400),
+                                        );
                                         self.show_toast(self.tr("Saved", "已保存").as_str());
                                     }
                                 }
@@ -1819,7 +1877,7 @@ impl PotApp {
                             } else {
                                 self.tr("Press Enter to translate.", "按回车开始翻译。")
                             };
-                            ui.label(RichText::new(hint).size(13.0).color(t.dim));
+                            ui.label(RichText::new(hint).size(fs(13.0)).color(t.dim));
                         }
                         let mut index = 0;
                         while index < self.results.len() {
@@ -1864,7 +1922,7 @@ impl PotApp {
         let t = self.theme;
         let ui_zh = self.cfg.app_language == "zh_cn";
         let width = ui.available_width();
-        let font_size = self.cfg.app_font_size;
+        let font_size = self.cfg.translate_source_font_size.clamp(8.0, 48.0);
         let height = height.max(MIN_SOURCE_H);
 
         ui.allocate_ui_with_layout(
@@ -1886,7 +1944,9 @@ impl PotApp {
                         // the action row. A scroll area caps its height, so long
                         // source text never pushes the translations out.
                         let text_height = (height - 56.0).max(28.0);
-                        let hint = RichText::new(self.tr("Type text…", "输入文本…")).size(font_size);
+                        let hint = RichText::new(self.tr("Type text…", "输入文本…"))
+                            .size(font_size)
+                            .family(source_font_family());
                         let enter = self.source_focused
                             && ui.input_mut(|i| {
                                 i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
@@ -1901,7 +1961,7 @@ impl PotApp {
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(1)
                                 .hint_text(hint)
-                                .font(FontId::proportional(font_size))
+                                .font(FontId::new(font_size, source_font_family()))
                                 .margin(Margin::ZERO);
                             egui::ScrollArea::vertical()
                                 .id_salt("source_text")
@@ -2022,1826 +2082,6 @@ impl PotApp {
     // Settings
     // -----------------------------------------------------------------------
 
-    fn sidebar(&mut self, ui: &mut Ui) {
-        let t = self.theme;
-        let tabs = [
-            (Tab::General, "General", "通用"),
-            (Tab::Translate, "Translate", "翻译"),
-            (Tab::Recognize, "Recognize", "识别"),
-            (Tab::Hotkey, "Hotkey", "快捷键"),
-            (Tab::Services, "Service", "服务"),
-            (Tab::History, "History", "历史"),
-            (Tab::Backup, "Backup", "备份"),
-            (Tab::About, "About", "关于"),
-        ];
-        Frame::new()
-            .fill(t.c1)
-            .inner_margin(Margin::symmetric(8, 10))
-            .show(ui, |ui| {
-                ui.set_width(132.0);
-                ui.set_min_height(ui.available_height());
-                ui.vertical(|ui| {
-                    for (tab, en, zh) in tabs {
-                        let selected = self.tab == tab;
-                        let (rect, resp) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 32.0),
-                            Sense::click(),
-                        );
-                        if selected || resp.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(8),
-                                if selected {
-                                    t.c2
-                                } else {
-                                    t.c3.gamma_multiply(0.6)
-                                },
-                            );
-                        }
-                        ui.painter().text(
-                            rect.left_center() + Vec2::new(10.0, 0.0),
-                            Align2::LEFT_CENTER,
-                            if self.cfg.app_language == "zh_cn" {
-                                zh
-                            } else {
-                                en
-                            },
-                            FontId::proportional(14.0),
-                            if selected { t.fg } else { t.dim },
-                        );
-                        if resp.clicked() {
-                            self.tab = tab;
-                        }
-                        ui.add_space(2.0);
-                    }
-                });
-            });
-    }
-
-    fn settings_header(&self, ui: &mut Ui, title_en: &str, title_zh: &str) {
-        ui.label(
-            RichText::new(self.tr(title_en, title_zh))
-                .size(19.0)
-                .strong()
-                .color(self.theme.fg),
-        );
-        ui.add_space(2.0);
-    }
-
-    fn section(&self, ui: &mut Ui, title_en: &str, title_zh: &str) -> Frame {
-        let _ = ui.label(
-            RichText::new(self.tr(title_en, title_zh))
-                .size(12.0)
-                .color(self.theme.dim),
-        );
-        Frame::new()
-            .fill(self.theme.c1)
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 10))
-    }
-
-    fn combo_row(
-        &self,
-        ui: &mut Ui,
-        label: &str,
-        id: &str,
-        value: &mut String,
-        options: &[(String, String)],
-    ) -> bool {
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(label).size(14.0).color(self.theme.fg));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let current = value.clone();
-                let mut new_value = current.clone();
-                egui::ComboBox::from_id_salt(id)
-                    .width(170.0)
-                    .selected_text(
-                        options
-                            .iter()
-                            .find(|(k, _)| *k == current)
-                            .map(|(_, v)| v.clone())
-                            .unwrap_or_else(|| current.clone()),
-                    )
-                    .show_ui(ui, |ui| {
-                        for (key, name) in options {
-                            ui.selectable_value(&mut new_value, key.clone(), name);
-                        }
-                    });
-                if new_value != current {
-                    *value = new_value;
-                    changed = true;
-                }
-            });
-        });
-        changed
-    }
-
-    fn language_options(&self) -> Vec<(String, String)> {
-        let ui_zh = self.cfg.app_language == "zh_cn";
-        LANGUAGES
-            .iter()
-            .map(|l| (l.code.to_string(), lang::lang_name(l.code, ui_zh)))
-            .collect()
-    }
-
-    fn settings_general(&mut self, ui: &mut Ui) {
-        self.settings_header(ui, "General Settings", "通用设置");
-        self.section(ui, "Startup", "启动").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut auto = autostart_enabled();
-            if toggle_row(
-                ui,
-                &self.tr("Start at login", "开机自启"),
-                &mut auto,
-                self.theme.fg,
-            ) {
-                match set_autostart(auto) {
-                    Ok(()) => {
-                        let message = if auto {
-                            self.tr("Auto start enabled", "已开启开机自启")
-                        } else {
-                            self.tr("Auto start disabled", "已关闭开机自启")
-                        };
-                        self.show_toast(&message);
-                    }
-                    Err(e) => self.show_toast(&e),
-                }
-            }
-            let mut check = self.cfg.check_update;
-            if toggle_row(
-                ui,
-                &self.tr("Check for updates", "检查更新"),
-                &mut check,
-                self.theme.fg,
-            ) {
-                self.cfg.check_update = check;
-                self.cfg.save();
-            }
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Check now", "立即检查"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    self.show_toast(
-                        self.tr(
-                            "This is a local rebuild; it has no update server.",
-                            "这是本地重写版本，没有更新服务器。",
-                        )
-                        .as_str(),
-                    );
-                }
-                ui.label(
-                    RichText::new(format!("{} {}", crate::config::APP_NAME, APP_VERSION))
-                        .size(11.0)
-                        .color(self.theme.dim),
-                );
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.tr("Listening Port", "监听端口")).size(14.0));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let mut port = self.cfg.server_port.to_string();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut port).desired_width(80.0))
-                        .changed()
-                    {
-                        if let Ok(p) = port.parse() {
-                            self.cfg.server_port = p;
-                            self.cfg.save();
-                        }
-                    }
-                });
-            });
-            ui.label(
-                RichText::new(&self.server_status)
-                    .size(12.0)
-                    .color(if self.server_status.starts_with("Listening") {
-                        self.theme.dim
-                    } else {
-                        self.theme.danger
-                    }),
-            );
-        });
-        ui.add_space(10.0);
-        self.section(ui, "Appearance", "外观").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut display = self.cfg.app_language.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Display Language", "显示语言"),
-                "ui_lang",
-                &mut display,
-                &[
-                    ("en".into(), "English".into()),
-                    ("zh_cn".into(), "简体中文".into()),
-                ],
-            ) {
-                self.cfg.app_language = display;
-                self.cfg.save();
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.tr("Theme", "主题")).size(14.0));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for (value, en, zh) in [
-                        ("system", "System", "跟随系统"),
-                        ("dark", "Dark", "深色"),
-                        ("light", "Light", "浅色"),
-                    ] {
-                        let selected = self.cfg.app_theme == value;
-                        let button =
-                            egui::Button::new(RichText::new(self.tr(en, zh)).size(13.0).color(
-                                if selected {
-                                    self.theme.primary_fg
-                                } else {
-                                    self.theme.fg
-                                },
-                            ))
-                            .fill(if selected {
-                                self.theme.primary
-                            } else {
-                                self.theme.c3
-                            })
-                            .corner_radius(6);
-                        if ui.add(button).clicked() {
-                            self.cfg.app_theme = value.into();
-                            self.cfg.save();
-                        }
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            let mut fonts = vec![("default".to_string(), self.tr("Default", "默认").to_string())];
-            fonts.extend(
-                font_families()
-                    .iter()
-                    .map(|name| (name.clone(), name.clone())),
-            );
-            let mut font = self.cfg.app_font.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("App Font", "应用字体"),
-                "app_font",
-                &mut font,
-                &fonts,
-            ) {
-                self.cfg.app_font = font;
-                self.cfg.save();
-            }
-            let mut fallback = self.cfg.app_fallback_font.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Fallback Font", "后备字体"),
-                "app_fallback_font",
-                &mut fallback,
-                &fonts,
-            ) {
-                self.cfg.app_fallback_font = fallback;
-                self.cfg.save();
-            }
-            ui.add_space(4.0);
-            let mut size = format!("{}", self.cfg.app_font_size as i32);
-            let options: Vec<(String, String)> = [10, 12, 14, 16, 18, 20, 24]
-                .iter()
-                .map(|n| (n.to_string(), format!("{n} px")))
-                .collect();
-            if self.combo_row(
-                ui,
-                &self.tr("Font Size", "字体大小"),
-                "font_size",
-                &mut size,
-                &options,
-            ) {
-                self.cfg.app_font_size = size.parse().unwrap_or(16.0);
-                self.cfg.save();
-            }
-            let mut tray = self.cfg.tray_click_event.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Tray click action", "托盘单击动作"),
-                "tray_click",
-                &mut tray,
-                &[
-                    ("config".into(), self.tr("Open settings", "打开设置")),
-                    ("translate".into(), self.tr("Show / hide window", "显示 / 隐藏窗口")),
-                    ("ocr_recognize".into(), self.tr("Text recognition", "文字识别")),
-                    ("ocr_translate".into(), self.tr("Screenshot translation", "截图翻译")),
-                    ("disable".into(), self.tr("Do nothing", "无动作")),
-                ],
-            ) {
-                self.cfg.tray_click_event = tray;
-                self.cfg.save();
-            }
-            let mut transparent = self.cfg.transparent;
-            if toggle_row(
-                ui,
-                &self.tr("Transparent Effect", "透明效果"),
-                &mut transparent,
-                self.theme.fg,
-            ) {
-                self.cfg.transparent = transparent;
-                self.cfg.save();
-            }
-            let mut dev = self.cfg.dev_mode;
-            if toggle_row(
-                ui,
-                &self.tr("Developer Mode", "开发模式"),
-                &mut dev,
-                self.theme.fg,
-            ) {
-                self.cfg.dev_mode = dev;
-                self.cfg.save();
-            }
-        });
-        ui.add_space(10.0);
-        self.section(ui, "Proxy", "代理").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut enable = self.cfg.proxy_enable;
-            if toggle_row(
-                ui,
-                &self.tr("Use proxy", "使用代理"),
-                &mut enable,
-                self.theme.fg,
-            ) {
-                self.cfg.proxy_enable = enable;
-                self.cfg.save();
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.tr("Host", "主机")).size(13.0));
-                let host = ui.add(
-                    egui::TextEdit::singleline(&mut self.cfg.proxy_host)
-                        .desired_width(150.0)
-                        .hint_text("127.0.0.1"),
-                );
-                ui.label(RichText::new(self.tr("Port", "端口")).size(13.0));
-                let port = ui.add(
-                    egui::TextEdit::singleline(&mut self.cfg.proxy_port)
-                        .desired_width(60.0)
-                        .hint_text("7890"),
-                );
-                if host.changed() || port.changed() {
-                    self.cfg.save();
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.tr("Username", "用户名")).size(13.0));
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut self.cfg.proxy_username).desired_width(120.0),
-                );
-                ui.label(RichText::new(self.tr("Password", "密码")).size(13.0));
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut self.cfg.proxy_password)
-                        .password(true)
-                        .desired_width(120.0),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.tr("No proxy", "不使用代理")).size(13.0));
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.cfg.no_proxy).desired_width(240.0),
-                );
-                if response.changed() {
-                    self.cfg.save();
-                }
-            });
-            ui.label(
-                RichText::new(self.tr(
-                    "The original leaves proxy username and password disabled.",
-                    "原版的代理用户名和密码是禁用状态。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-        });
-        self.settings_invoke_section(ui);
-    }
-
-    fn settings_hotkey(&mut self, ui: &mut Ui) {
-        let base = format!("http://127.0.0.1:{}", self.cfg.server_port);
-        self.settings_header(ui, "Hotkey Settings", "快捷键设置");
-        self.section(ui, "Shortcut keys", "快捷键").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let labels = [
-                ("Selection translation", "划词翻译"),
-                ("Input translation", "输入翻译"),
-                ("Text recognition", "文字识别"),
-                ("Screenshot translation", "截图翻译"),
-            ];
-            let mut values = [
-                self.cfg.hotkey_selection_translate.clone(),
-                self.cfg.hotkey_input_translate.clone(),
-                self.cfg.hotkey_ocr_recognize.clone(),
-                self.cfg.hotkey_ocr_translate.clone(),
-            ];
-            let mut changed = false;
-            for (index, (en, zh)) in labels.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(self.tr(en, zh)).size(14.0));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut values[index])
-                                .desired_width(180.0)
-                                .hint_text(self.tr("not set", "未设置")),
-                        );
-                        if response.changed() {
-                            changed = true;
-                        }
-                    });
-                });
-            }
-            if changed {
-                self.cfg.hotkey_selection_translate = values[0].clone();
-                self.cfg.hotkey_input_translate = values[1].clone();
-                self.cfg.hotkey_ocr_recognize = values[2].clone();
-                self.cfg.hotkey_ocr_translate = values[3].clone();
-                self.cfg.save();
-            }
-            ui.label(
-                RichText::new(self.tr(
-                    "Typing a key combination here only records it. Use the commands below in your desktop's shortcut settings to make them work.",
-                    "在这里填写组合键只会记录下来。要让快捷键生效，请把下面的命令绑定到桌面环境的快捷键设置里。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-        });
-        ui.add_space(10.0);
-        self.section(ui, "How shortcuts work", "快捷键如何触发")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(self.tr(
-                        "This rebuild does not grab keys itself. Bind a system shortcut (niri, KDE, Sway, Windows) to an action's command; the app stays in the tray and the same binding works under Wayland.",
-                        "本版本不在进程内抢占按键。请在系统（niri、KDE、Sway、Windows）里把快捷键绑定到下面的命令；程序常驻托盘，Wayland 下同样可用。",
-                    ))
-                    .size(12.0)
-                    .color(self.theme.dim),
-                );
-            });
-        ui.add_space(10.0);
-        self.section(ui, "The four basic actions", "四个基本功能")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                self.invoke_row(
-                    ui,
-                    "Selection Translation",
-                    "划词翻译",
-                    &format!("{base}/selection_translate"),
-                );
-                self.invoke_row(
-                    ui,
-                    "Input Translation",
-                    "输入翻译",
-                    &format!("{base}/input_translate"),
-                );
-                self.invoke_row(
-                    ui,
-                    "Text Recognition",
-                    "文字识别",
-                    &format!("{base}/ocr_recognize"),
-                );
-                self.invoke_row(
-                    ui,
-                    "Screenshot Translation",
-                    "截图翻译",
-                    &format!("{base}/ocr_translate"),
-                );
-            });
-        ui.add_space(10.0);
-        self.section(ui, "Wayland", "Wayland 说明").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(self.tr(
-                    "The original documents the same workaround: Wayland key bindings call the local server with curl instead of using an in-app hotkey. Settings > General lists every route, including ?screenshot=false for external screenshot tools.",
-                    "原作文档给出的 Wayland 方案相同：用系统快捷键执行 curl 调用本机服务，而不是依赖应用内热键。“外部调用”页列出全部路由，包括配合外部截图工具的 ?screenshot=false。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-        });
-    }
-
-    fn settings_translate(&mut self, ui: &mut Ui) {
-        self.settings_header(ui, "Translation Settings", "翻译设置");
-        let languages = self.language_options();
-        self.section(ui, "Languages", "语言").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut source = self.cfg.translate_source_language.clone();
-            let mut source_options = vec![(
-                "auto".into(),
-                lang::lang_name("auto", self.cfg.app_language == "zh_cn"),
-            )];
-            source_options.extend(languages.clone());
-            if self.combo_row(
-                ui,
-                &self.tr("Source Language", "源语言"),
-                "cfg_source_lang",
-                &mut source,
-                &source_options,
-            ) {
-                self.cfg.translate_source_language = source.clone();
-                self.source_lang = source;
-                self.cfg.save();
-            }
-            let mut target = self.cfg.translate_target_language.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Target Language", "目标语言"),
-                "cfg_target_lang",
-                &mut target,
-                &languages,
-            ) {
-                self.cfg.translate_target_language = target.clone();
-                self.target_lang = target;
-                self.cfg.save();
-            }
-            let mut second = self.cfg.translate_second_language.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Secondary Target Language", "第二目标语言"),
-                "cfg_second_lang",
-                &mut second,
-                &languages,
-            ) {
-                self.cfg.translate_second_language = second;
-                self.cfg.save();
-            }
-            let mut detect = self.cfg.translate_detect_engine.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Detect Engine", "语言检测引擎"),
-                "cfg_detect_engine",
-                &mut detect,
-                &[
-                    ("baidu".into(), "Baidu".into()),
-                    ("tencent".into(), "Tencent".into()),
-                    ("niutrans".into(), "Niutrans".into()),
-                    ("google".into(), "Google".into()),
-                    ("bing".into(), "Bing".into()),
-                    ("yandex".into(), "Yandex".into()),
-                    ("local".into(), self.tr("Local", "本地").to_string()),
-                ],
-            ) {
-                self.cfg.translate_detect_engine = detect;
-                self.cfg.save();
-            }
-            ui.label(
-                RichText::new(self.tr(
-                    "Language detection runs locally in this rebuild (the offline detector).",
-                    "本版本的语种检测在本地完成（离线检测器）。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-        });
-        ui.add_space(10.0);
-        self.section(ui, "Behaviour", "行为").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut copy = self.cfg.translate_auto_copy.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Auto Copy", "自动复制"),
-                "cfg_auto_copy",
-                &mut copy,
-                &[
-                    ("disable".into(), self.tr("Disable", "关闭")),
-                    ("source".into(), self.tr("Source", "原文")),
-                    ("target".into(), self.tr("Target", "译文")),
-                    (
-                        "source_target".into(),
-                        self.tr("Source + Target", "原文和译文"),
-                    ),
-                ],
-            ) {
-                self.cfg.translate_auto_copy = copy;
-                self.cfg.save();
-            }
-            let mut history_disable = self.cfg.history_disable;
-            if toggle_row(
-                ui,
-                &self.tr("Disable History", "禁用历史记录"),
-                &mut history_disable,
-                self.theme.fg,
-            ) {
-                self.cfg.history_disable = history_disable;
-                self.cfg.save();
-            }
-            let mut incremental = self.cfg.incremental_translate;
-            if toggle_row(
-                ui,
-                &self.tr("Incremental Translation", "增量翻译"),
-                &mut incremental,
-                self.theme.fg,
-            ) {
-                self.cfg.incremental_translate = incremental;
-                self.cfg.save();
-            }
-            let mut dynamic = self.cfg.dynamic_translate;
-            if toggle_row(
-                ui,
-                &self.tr("Dynamic Translation", "动态翻译"),
-                &mut dynamic,
-                self.theme.fg,
-            ) {
-                self.cfg.dynamic_translate = dynamic;
-                self.cfg.save();
-            }
-            let mut delete_newline = self.cfg.translate_delete_newline;
-            if toggle_row(
-                ui,
-                &self.tr("Delete Newline", "删除换行"),
-                &mut delete_newline,
-                self.theme.fg,
-            ) {
-                self.cfg.translate_delete_newline = delete_newline;
-                self.cfg.save();
-            }
-            let mut remember = self.cfg.translate_remember_language;
-            if toggle_row(
-                ui,
-                &self.tr("Remember Target Language", "记住目标语言"),
-                &mut remember,
-                self.theme.fg,
-            ) {
-                self.cfg.translate_remember_language = remember;
-                self.cfg.save();
-            }
-        });
-        ui.add_space(10.0);
-        self.section(ui, "Window", "窗口").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut position = self.cfg.translate_window_position.clone();
-            if self.combo_row(
-                ui,
-                &self.tr("Window Position", "窗口位置"),
-                "cfg_window_position",
-                &mut position,
-                &[
-                    ("mouse".to_string(), self.tr("Follow mouse", "跟随鼠标")),
-                    (
-                        "pre_state".to_string(),
-                        self.tr("Previous position", "上次位置"),
-                    ),
-                ],
-            ) {
-                self.cfg.translate_window_position = position;
-                self.cfg.save();
-            }
-            let mut remember_size = self.cfg.translate_remember_window_size;
-            if toggle_row(
-                ui,
-                &self.tr("Remember Window Size", "记住窗口大小"),
-                &mut remember_size,
-                self.theme.fg,
-            ) {
-                self.cfg.translate_remember_window_size = remember_size;
-                self.cfg.save();
-            }
-            let mut close = self.cfg.translate_close_on_blur;
-            if toggle_row(
-                ui,
-                &self.tr("Hide when focus is lost", "失去焦点时隐藏"),
-                &mut close,
-                self.theme.fg,
-            ) {
-                self.cfg.translate_close_on_blur = close;
-                self.cfg.save();
-            }
-            let mut top = self.cfg.translate_always_on_top;
-            if toggle_row(
-                ui,
-                &self.tr("Always on top", "窗口置顶"),
-                &mut top,
-                self.theme.fg,
-            ) {
-                self.cfg.translate_always_on_top = top;
-                self.cfg.save();
-                if top {
-                    self.hide_click_guard();
-                    self.blur_since = None;
-                }
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::WindowLevel(if top {
-                        egui::WindowLevel::AlwaysOnTop
-                    } else {
-                        egui::WindowLevel::Normal
-                    }));
-            }
-            let mut hide_source = self.cfg.hide_source;
-            if toggle_row(
-                ui,
-                &self.tr("Hide Source Area", "隐藏原文区"),
-                &mut hide_source,
-                self.theme.fg,
-            ) {
-                self.cfg.hide_source = hide_source;
-                self.cfg.save();
-            }
-            let mut hide_language = self.cfg.hide_language;
-            if toggle_row(
-                ui,
-                &self.tr("Hide Language Area", "隐藏语言区"),
-                &mut hide_language,
-                self.theme.fg,
-            ) {
-                self.cfg.hide_language = hide_language;
-                self.cfg.save();
-            }
-            let mut hide_window = self.cfg.translate_hide_window;
-            if toggle_row(
-                ui,
-                &self.tr("Hide Translation Window", "隐藏翻译窗口"),
-                &mut hide_window,
-                self.theme.fg,
-            ) {
-                self.cfg.translate_hide_window = hide_window;
-                self.cfg.save();
-            }
-            if self.cfg.translate_hide_window {
-                ui.label(
-                    RichText::new(self.tr(
-                        "Works with Auto Copy: the window stays hidden and the first result is copied.",
-                        "需配合“自动复制”：窗口不弹出，第一个接口的结果会复制到剪贴板。",
-                    ))
-                    .size(11.0)
-                    .color(self.theme.dim),
-                );
-            }
-            ui.label(
-                RichText::new(self.tr(
-                    "Moving and resizing are handled by the window manager (niri: Mod + left-drag / Mod + right-drag).",
-                    "窗口移动与缩放交给窗口管理器（niri：Mod + 左键拖动 / Mod + 右键拖动）。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-            ui.label(
-                RichText::new(self.tr(
-                    "Closing or losing focus hides the window; click the tray icon to bring it back.",
-                    "关闭窗口或失去焦点时窗口会隐藏；点击托盘图标即可重新打开。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-            if !self.tray_status.is_empty() {
-                ui.label(
-                    RichText::new(&self.tray_status)
-                        .size(11.0)
-                        .color(if self.has_tray() {
-                            self.theme.primary
-                        } else {
-                            self.theme.danger
-                        }),
-                );
-            }
-        });
-    }
-
-    fn settings_recognize(&mut self, ui: &mut Ui) {
-        self.settings_header(ui, "Recognition Settings", "识别设置");
-        self.section(ui, "Screenshot text recognition", "截图文字识别")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let mut language = self.cfg.recognize_language.clone();
-                let mut options = vec![("auto".into(), self.tr("Auto Detect", "自动检测"))];
-                options.extend(self.language_options());
-                if self.combo_row(
-                    ui,
-                    &self.tr("Recognition Language", "识别语言"),
-                    "cfg_ocr_lang",
-                    &mut language,
-                    &options,
-                ) {
-                    self.cfg.recognize_language = language;
-                    self.cfg.save();
-                }
-                let mut del = self.cfg.recognize_delete_newline;
-                if toggle_row(
-                    ui,
-                    &self.tr("Auto Delete Newline", "自动删除换行"),
-                    &mut del,
-                    self.theme.fg,
-                ) {
-                    self.cfg.recognize_delete_newline = del;
-                    self.cfg.save();
-                }
-                let mut copy = self.cfg.recognize_auto_copy;
-                if toggle_row(
-                    ui,
-                    &self.tr("Auto Copy", "自动复制"),
-                    &mut copy,
-                    self.theme.fg,
-                ) {
-                    self.cfg.recognize_auto_copy = copy;
-                    self.cfg.save();
-                }
-                let mut close = self.cfg.recognize_close_on_blur;
-                if toggle_row(
-                    ui,
-                    &self.tr("Hide when focus is lost", "失去焦点时隐藏"),
-                    &mut close,
-                    self.theme.fg,
-                ) {
-                    self.cfg.recognize_close_on_blur = close;
-                    self.cfg.save();
-                }
-                let mut hide = self.cfg.recognize_hide_window;
-                if toggle_row(
-                    ui,
-                    &self.tr("Hide Recognize Window", "隐藏识别窗口"),
-                    &mut hide,
-                    self.theme.fg,
-                ) {
-                    self.cfg.recognize_hide_window = hide;
-                    self.cfg.save();
-                }
-                if self.cfg.recognize_hide_window {
-                    ui.label(
-                        RichText::new(self.tr(
-                            "Works with Auto Copy: the recognized text is copied without opening the window.",
-                            "需配合“自动复制”：识别后不弹出窗口，直接复制结果。",
-                        ))
-                        .size(11.0)
-                        .color(self.theme.dim),
-                    );
-                }
-                ui.label(
-                    RichText::new(if self.tesseract_ok {
-                        self.tr("Tesseract found.", "已找到 Tesseract。")
-                    } else {
-                        self.tr(
-                            "Tesseract not installed! Install tesseract-ocr to recognize text.",
-                            "未安装 Tesseract！请安装 tesseract-ocr 后再识别。",
-                        )
-                    })
-                    .size(12.0)
-                    .color(if self.tesseract_ok {
-                        self.theme.dim
-                    } else {
-                        self.theme.danger
-                    }),
-                );
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(self.tr("Recognize only", "仅识别"))
-                                .fill(self.theme.c3)
-                                .corner_radius(6),
-                        )
-                        .clicked()
-                    {
-                        self.run_ocr(ui.ctx(), true);
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(self.tr("Screenshot + Translate", "截图并翻译"))
-                                .fill(self.theme.primary)
-                                .corner_radius(6),
-                        )
-                        .clicked()
-                    {
-                        self.run_ocr(ui.ctx(), false);
-                    }
-                    if self.ocr_busy {
-                        ui.add(egui::Spinner::new().size(14.0));
-                    }
-                });
-                ui.label(
-                    RichText::new(self.tr(
-                        "Linux: grim + slurp on Wayland, maim/scrot on X11. Windows: full screen.",
-                        "Linux：Wayland 用 grim + slurp，X11 用 maim/scrot。Windows：全屏截图。",
-                    ))
-                    .size(11.0)
-                    .color(self.theme.dim),
-                );
-            });
-    }
-
-    fn invoke_row(&mut self, ui: &mut Ui, en: &str, zh: &str, command: &str) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(self.tr(en, zh)).size(14.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Copy", "复制"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    self.copy_to_clipboard(ui.ctx(), command);
-                    self.show_toast(self.tr("Command copied", "命令已复制").as_str());
-                }
-                ui.add(egui::Label::new(
-                    RichText::new(command)
-                        .size(12.0)
-                        .color(self.theme.dim)
-                        .monospace(),
-                ));
-            });
-        });
-    }
-
-    fn settings_invoke_section(&mut self, ui: &mut Ui) {
-        let port = self.cfg.server_port;
-        let base = format!("http://127.0.0.1:{port}");
-        ui.add_space(10.0);
-        self.section(ui, "Local call server", "本机调用接口")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(format!("{} {}", self.tr("Port", "端口"), port))
-                        .size(14.0)
-                        .color(self.theme.fg),
-                );
-                ui.label(
-                    RichText::new(&self.server_status)
-                        .size(12.0)
-                        .color(if self.server_status.starts_with("Listening") {
-                            self.theme.primary
-                        } else {
-                            self.theme.danger
-                        }),
-                );
-                ui.label(
-                    RichText::new(self.tr(
-                        "pot-rust has no built-in hotkeys. Bind a desktop shortcut (niri, KDE, Sway, Windows) to one of these calls; the app keeps running in the tray.",
-                        "pot-rust 不自带快捷键。请在桌面环境（niri、KDE、Sway、Windows）里把快捷键绑定到下面的调用；程序会常驻托盘。",
-                    ))
-                    .size(11.0)
-                    .color(self.theme.dim),
-                );
-            });
-        ui.add_space(10.0);
-        self.section(ui, "Actions", "调用命令").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            self.invoke_row(
-                ui,
-                "Selection Translation",
-                "划词翻译",
-                &format!("{base}/selection_translate"),
-            );
-            self.invoke_row(
-                ui,
-                "Input Translation",
-                "输入翻译",
-                &format!("{base}/input_translate"),
-            );
-            self.invoke_row(
-                ui,
-                "Text Recognition",
-                "文字识别",
-                &format!("{base}/ocr_recognize"),
-            );
-            self.invoke_row(
-                ui,
-                "Screenshot Translation",
-                "截图翻译",
-                &format!("{base}/ocr_translate"),
-            );
-            self.invoke_row(
-                ui,
-                "Settings",
-                "打开设置",
-                &format!("{base}/config"),
-            );
-            self.invoke_row(
-                ui,
-                "Translate text (POST body)",
-                "翻译文本（POST 正文）",
-                &format!("{base}/translate"),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(self.tr(
-                    "Example: curl \"127.0.0.1:60828/selection_translate\"",
-                    "示例：curl \"127.0.0.1:60828/selection_translate\"",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-        });
-        ui.add_space(10.0);
-        self.section(ui, "Screenshots from other tools", "使用其他截图工具")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(ocr::external_screenshot_path().display().to_string())
-                        .size(12.0)
-                        .color(self.theme.fg)
-                        .monospace(),
-                );
-                ui.label(
-                    RichText::new(self.tr(
-                        "Save your screenshot there, then call /ocr_recognize?screenshot=false or /ocr_translate?screenshot=false.",
-                        "把截图保存到该路径，再调用 /ocr_recognize?screenshot=false 或 /ocr_translate?screenshot=false。",
-                    ))
-                    .size(11.0)
-                    .color(self.theme.dim),
-                );
-            });
-    }
-
-    fn settings_services(&mut self, ui: &mut Ui) {
-        self.settings_header(ui, "Service Settings", "服务设置");
-        self.section(ui, "Import from previous version", "从旧版导入")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(self.tr(
-                        "Copies the service lists and window options. Plugin keys are read from the old config automatically; an encrypted API key must be typed again.",
-                        "复制服务列表和窗口选项。插件参数会自动从旧配置读取；加密的 API 密钥需要重新填写。",
-                    ))
-                    .size(11.0)
-                    .color(self.theme.dim),
-                );
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Import now", "立即导入"))
-                            .fill(self.theme.primary)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    match self.cfg.import_from_neopot() {
-                        Ok(message) => {
-                            crate::plugin::prune_service_lists(&mut self.cfg);
-                            self.plugin_status = message.clone();
-                            self.show_toast(&message);
-                        }
-                        Err(e) => self.show_toast(&e),
-                    }
-                }
-                if !self.plugin_status.is_empty() {
-                    ui.label(
-                        RichText::new(&self.plugin_status)
-                            .size(11.0)
-                            .color(self.theme.dim),
-                    );
-                }
-            });
-        ui.add_space(10.0);
-        self.section(ui, "Translate services", "翻译服务").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut changed = false;
-            for info in ENGINES {
-                let mut enabled = self.cfg.translate_engines.iter().any(|e| e == info.key);
-                let mut new_enabled = enabled;
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                    ui.painter().rect_filled(
-                        rect,
-                        CornerRadius::same(5),
-                        Color32::from_rgb(
-                            ((info.color >> 16) & 0xff) as u8,
-                            ((info.color >> 8) & 0xff) as u8,
-                            (info.color & 0xff) as u8,
-                        ),
-                    );
-                    ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        info.badge,
-                        FontId::proportional(10.0),
-                        Color32::WHITE,
-                    );
-                    ui.label(RichText::new(info.name).size(14.0));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.checkbox(&mut new_enabled, "").changed() {
-                            if new_enabled {
-                                self.cfg.translate_engines.push(info.key.to_string());
-                            } else if self.cfg.translate_engines.len() > 1 {
-                                self.cfg.translate_engines.retain(|e| e != info.key);
-                            }
-                            changed = true;
-                        }
-                        if enabled {
-                            if ui.small_button("▲").clicked() {
-                                if let Some(pos) =
-                                    self.cfg.translate_engines.iter().position(|e| e == info.key)
-                                {
-                                    if pos > 0 {
-                                        self.cfg.translate_engines.swap(pos, pos - 1);
-                                        changed = true;
-                                    }
-                                }
-                            }
-                            if ui.small_button("▼").clicked() {
-                                if let Some(pos) =
-                                    self.cfg.translate_engines.iter().position(|e| e == info.key)
-                                {
-                                    if pos + 1 < self.cfg.translate_engines.len() {
-                                        self.cfg.translate_engines.swap(pos, pos + 1);
-                                        changed = true;
-                                    }
-                                }
-                            }
-                        }
-                    });
-                });
-                enabled = new_enabled;
-                let _ = enabled;
-            }
-            if changed {
-                self.cfg.save();
-            }
-            ui.label(
-                RichText::new(self.tr(
-                    "All services are keyless. Local Dictionary works offline for English ⇄ Chinese.",
-                    "所有服务均无需密钥。本地词典可离线英汉互译。",
-                ))
-                .size(11.0)
-                .color(self.theme.dim),
-            );
-        });
-        ui.add_space(10.0);
-        let plugins = crate::plugin::installed();
-        self.section(ui, "Plugins", "插件").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let folder = crate::plugin::folder_text();
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(self.tr(
-                        "The original's .potext plugins",
-                        "原作的 .potext 插件",
-                    ))
-                    .size(14.0)
-                    .color(self.theme.fg),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(self.tr("Open folder", "打开目录"))
-                                .fill(self.theme.c3)
-                                .corner_radius(6)
-                                .small(),
-                        )
-                        .clicked()
-                    {
-                        let _ = std::fs::create_dir_all(crate::plugin::plugin_root());
-                        open_folder(&folder);
-                    }
-                });
-            });
-            ui.label(
-                RichText::new(folder.clone())
-                    .size(10.5)
-                    .monospace()
-                    .color(self.theme.dim),
-            );
-            ui.add_space(4.0);
-            let mut install: Option<String> = None;
-            let install_label = self.tr("Install", "安装");
-            let hint = self.tr(".potext file", ".potext 文件路径");
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 92.0).max(120.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.plugin_path)
-                        .hint_text(hint)
-                        .background_color(self.theme.c3)
-                        .desired_width(width),
-                );
-                if ui
-                    .add(
-                        egui::Button::new(install_label)
-                            .fill(self.theme.primary)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    install = Some(self.plugin_path.clone());
-                }
-            });
-            if let Some(path) = install {
-                let path = PathBuf::from(path.trim());
-                self.plugin_status = match crate::plugin::install(&[path]) {
-                    Ok(count) => format!("{} {count}", self.tr("Installed", "已安装")),
-                    Err(e) => e,
-                };
-            }
-            if !self.plugin_status.is_empty() {
-                ui.label(
-                    RichText::new(&self.plugin_status)
-                        .size(11.0)
-                        .color(self.theme.dim),
-                );
-            }
-            ui.add_space(6.0);
-            if plugins.is_empty() {
-                ui.label(
-                    RichText::new(self.tr(
-                        "No plugins yet. Install one from the original's plugin list.",
-                        "还没有插件。可以从原作的插件列表下载后安装。",
-                    ))
-                    .size(12.0)
-                    .color(self.theme.dim),
-                );
-            }
-            let mut remove: Option<(String, String)> = None;
-            for plugin in &plugins {
-                let name = plugin.name.clone();
-                let kind = plugin.kind.clone();
-                let title = plugin.title();
-                let color = plugin.color();
-                let badge = plugin.badge();
-                let languages = plugin.info.language.len();
-                ui.add_space(4.0);
-                Frame::new()
-                    .fill(self.theme.c2)
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(5),
-                                Color32::from_rgb(
-                                    ((color >> 16) & 0xff) as u8,
-                                    ((color >> 8) & 0xff) as u8,
-                                    (color & 0xff) as u8,
-                                ),
-                            );
-                            ui.painter().text(
-                                rect.center(),
-                                Align2::CENTER_CENTER,
-                                badge,
-                                FontId::proportional(11.0),
-                                Color32::WHITE,
-                            );
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&title).size(13.5).color(self.theme.fg));
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{kind} · {name} · {languages} languages"
-                                    ))
-                                    .size(10.0)
-                                    .color(self.theme.dim),
-                                );
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(self.tr("Remove", "删除"))
-                                            .fill(self.theme.c3)
-                                            .corner_radius(6)
-                                            .small(),
-                                    )
-                                    .clicked()
-                                {
-                                    remove = Some((kind.clone(), name.clone()));
-                                }
-                                match kind.as_str() {
-                                    "translate" => {
-                                        let mut enabled = self
-                                            .cfg
-                                            .translate_engines
-                                            .iter()
-                                            .any(|e| crate::plugin::service_name(e) == name);
-                                        let label = self.tr("Use", "启用");
-                                        if ui.checkbox(&mut enabled, label).changed() {
-                                            if enabled {
-                                                self.cfg.translate_engines.push(name.clone());
-                                            } else if self.cfg.translate_engines.len() > 1 {
-                                                self.cfg
-                                                    .translate_engines
-                                                    .retain(|e| crate::plugin::service_name(e) != name);
-                                            }
-                                            self.cfg.save();
-                                        }
-                                    }
-                                    "tts" => {
-                                        let mut enabled = self
-                                            .cfg
-                                            .tts_service_list
-                                            .iter()
-                                            .any(|e| crate::plugin::service_name(e) == name);
-                                        let label = self.tr("Speak", "朗读");
-                                        if ui.checkbox(&mut enabled, label).changed() {
-                                            if enabled {
-                                                self.cfg.tts_service_list =
-                                                    vec![name.clone()];
-                                            } else {
-                                                self.cfg.tts_service_list =
-                                                    vec!["lingva_tts".into()];
-                                            }
-                                            self.cfg.save();
-                                        }
-                                    }
-                                    "recognize" => {
-                                        let mut enabled = self
-                                            .cfg
-                                            .recognize_service_list
-                                            .iter()
-                                            .any(|e| crate::plugin::service_name(e) == name);
-                                        let label = self.tr("Recognize", "识别");
-                                        if ui.checkbox(&mut enabled, label).changed() {
-                                            if enabled {
-                                                self.cfg.recognize_service_list =
-                                                    vec![name.clone()];
-                                            } else {
-                                                self.cfg.recognize_service_list =
-                                                    vec!["tesseract".into()];
-                                            }
-                                            self.cfg.save();
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            });
-                        });
-                        let config = self.cfg.plugin_config(&name, false);
-                        for need in &plugin.info.needs {
-                            let mut value = crate::plugin::need_value(&config, &need.key);
-                            let title = if need.display.trim().is_empty() {
-                                need.key.clone()
-                            } else {
-                                need.display.clone()
-                            };
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(title).size(12.0).color(self.theme.fg),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if need.kind.as_deref() == Some("select")
-                                        && !need.options.is_empty()
-                                    {
-                                        let mut new_value = value.clone();
-                                        let selected = if value.is_empty() {
-                                            need.options.values().next().cloned().unwrap_or_default()
-                                        } else {
-                                            need.options
-                                                .get(&value)
-                                                .cloned()
-                                                .unwrap_or_else(|| value.clone())
-                                        };
-                                        egui::ComboBox::from_id_salt((
-                                            "plugin_need",
-                                            name.clone(),
-                                            need.key.clone(),
-                                        ))
-                                        .width(200.0)
-                                        .selected_text(selected)
-                                        .show_ui(ui, |ui| {
-                                            for (key, label) in &need.options {
-                                                ui.selectable_value(
-                                                    &mut new_value,
-                                                    key.clone(),
-                                                    label,
-                                                );
-                                            }
-                                        });
-                                        if new_value != value {
-                                            value = new_value;
-                                            self.cfg.set_plugin_field(
-                                                &name, &need.key, value.clone(),
-                                            );
-                                            self.cfg.save();
-                                        }
-                                    } else {
-                                        let response = ui.add(
-                                            egui::TextEdit::singleline(&mut value)
-                                                .background_color(self.theme.c3)
-                                                .desired_width(200.0),
-                                        );
-                                        if response.changed() {
-                                            self.cfg.set_plugin_field(
-                                                &name, &need.key, value.clone(),
-                                            );
-                                            self.cfg.save();
-                                        }
-                                    }
-                                });
-                            });
-                        }
-                    });
-            }
-            if let Some((kind, name)) = remove {
-                self.plugin_status = match crate::plugin::remove(&kind, &name) {
-                    Ok(()) => format!("{} {name}", self.tr("Removed", "已删除")),
-                    Err(e) => e,
-                };
-                self.cfg.translate_engines.retain(|e| crate::plugin::service_name(e) != name);
-                self.cfg.tts_service_list.retain(|e| crate::plugin::service_name(e) != name);
-                self.cfg.recognize_service_list.retain(|e| crate::plugin::service_name(e) != name);
-                if self.cfg.tts_service_list.is_empty() {
-                    self.cfg.tts_service_list = vec!["lingva_tts".into()];
-                }
-                if self.cfg.recognize_service_list.is_empty() {
-                    self.cfg.recognize_service_list = vec!["tesseract".into()];
-                }
-                self.cfg.save();
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(self.tr(
-                    "Plugins run in a JavaScript sandbox and get the same utils as the original (fetch, files, database, CryptoJS, run).",
-                    "插件在 JavaScript 沙盒中运行，并获得与原作相同的 utils（网络、文件、数据库、CryptoJS、运行程序）。",
-                ))
-                .size(10.5)
-                .color(self.theme.dim),
-            );
-        });
-        ui.add_space(10.0);
-        self.section(ui, "Recognition and speech", "识别与语音")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let mut recognition = self
-                    .cfg
-                    .recognize_service_list
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "tesseract".into());
-                let mut recognition_options = vec![(
-                    "tesseract".to_string(),
-                    self.tr("Tesseract (system binary)", "Tesseract（系统程序）"),
-                )];
-                let mut speech = self
-                    .cfg
-                    .tts_service_list
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "lingva_tts".into());
-                let mut speech_options = vec![(
-                    "lingva_tts".to_string(),
-                    self.tr("Lingva audio, then the system voice", "Lingva 音频，失败时使用系统语音"),
-                )];
-                for plugin in &plugins {
-                    match plugin.kind.as_str() {
-                        "recognize" => recognition_options.push((
-                            plugin.name.clone(),
-                            format!("{} (plugin)", plugin.title()),
-                        )),
-                        "tts" => speech_options.push((
-                            plugin.name.clone(),
-                            format!("{} (plugin)", plugin.title()),
-                        )),
-                        _ => {}
-                    }
-                }
-                if self.combo_row(
-                    ui,
-                    &self.tr("Recognition service", "识别服务"),
-                    "cfg_recognize_service",
-                    &mut recognition,
-                    &recognition_options,
-                ) {
-                    self.cfg.recognize_service_list = vec![recognition];
-                    self.cfg.save();
-                }
-                if self.combo_row(
-                    ui,
-                    &self.tr("Speech service", "语音服务"),
-                    "cfg_tts_service",
-                    &mut speech,
-                    &speech_options,
-                ) {
-                    self.cfg.tts_service_list = vec![speech];
-                    self.cfg.save();
-                }
-                if !crate::plugin::is_plugin_key(
-                    self.cfg.tts_service_list.first().map(|s| s.as_str()).unwrap_or(""),
-                ) {
-                    let mut path = self.cfg.tts_request_path.clone();
-                    if self.combo_row(
-                        ui,
-                        &self.tr("TTS server", "语音服务器"),
-                        "cfg_tts_path",
-                        &mut path,
-                        &[("lingva.pot-app.com".into(), "lingva.pot-app.com".into())],
-                    ) {
-                        self.cfg.tts_request_path = path;
-                        self.cfg.save();
-                    }
-                }
-            });
-    }
-
-    fn settings_backup(&mut self, ui: &mut Ui) {
-        self.settings_header(ui, "Backup", "备份设置");
-        let folder = crate::backup::dir().display().to_string();
-        self.section(ui, "Local backup", "本地备份").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(self.tr(
-                    "A backup is a zip with config.json and history.json (the original also packs its plugins).",
-                    "备份是一个 zip，包含 config.json 和 history.json（原作还会打包已安装的插件）。",
-                ))
-                .size(12.0)
-                .color(self.theme.dim),
-            );
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Back up now", "立即备份"))
-                            .fill(self.theme.primary)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    self.backup_status = match crate::backup::create() {
-                        Ok(path) => format!(
-                            "{} {}",
-                            self.tr("Saved", "已保存"),
-                            path.display()
-                        ),
-                        Err(e) => e,
-                    };
-                }
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Open folder", "打开备份目录"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    let _ = std::fs::create_dir_all(crate::backup::dir());
-                    open_folder(&folder);
-                }
-            });
-            ui.label(
-                RichText::new(folder.clone())
-                    .size(11.0)
-                    .monospace()
-                    .color(self.theme.dim),
-            );
-            if !self.backup_status.is_empty() {
-                ui.label(
-                    RichText::new(&self.backup_status)
-                        .size(11.0)
-                        .color(self.theme.fg),
-                );
-            }
-        });
-        ui.add_space(10.0);
-
-        let entries = crate::backup::list();
-        let mut restore: Option<PathBuf> = None;
-        self.section(ui, "Saved backups", "已有备份").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if entries.is_empty() {
-                ui.label(
-                    RichText::new(self.tr("No backups yet.", "还没有备份。"))
-                        .size(12.0)
-                        .color(self.theme.dim),
-                );
-            } else {
-                egui::ScrollArea::vertical()
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        for entry in &entries {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&entry.name).size(13.0).color(self.theme.fg));
-                                ui.label(
-                                    RichText::new(format!("{:.1} KiB", entry.size as f32 / 1024.0))
-                                        .size(11.0)
-                                        .color(self.theme.dim),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(self.tr("Restore", "恢复"))
-                                                .fill(self.theme.c3)
-                                                .corner_radius(6),
-                                        )
-                                        .clicked()
-                                    {
-                                        restore = Some(entry.path.clone());
-                                    }
-                                });
-                            });
-                        }
-                    });
-            }
-        });
-
-        if let Some(path) = restore {
-            self.backup_status = match crate::backup::restore(&path) {
-                Ok(files) => {
-                    self.cfg = Config::load();
-                    self.source_lang = self.cfg.translate_source_language.clone();
-                    self.target_lang = self.cfg.translate_target_language.clone();
-                    self.history = crate::config::load_history();
-                    self.history_query.clear();
-                    let message = format!(
-                        "{} {}",
-                        self.tr("Restored", "已恢复"),
-                        files.join(", ")
-                    );
-                    self.show_toast(self.tr("Backup restored", "备份已恢复").as_str());
-                    message
-                }
-                Err(e) => e,
-            };
-        }
-    }
-
-    fn settings_history(&mut self, ui: &mut Ui) {
-        let theme = self.theme;
-        self.settings_header(ui, "History", "历史记录");
-        ui.horizontal(|ui| {
-            let search_hint = self.tr("Search", "搜索");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.history_query)
-                    .hint_text(search_hint)
-                    .desired_width(260.0),
-            );
-            if ui
-                .add(
-                    egui::Button::new(self.tr("Clear all", "清空"))
-                        .fill(theme.c3)
-                        .corner_radius(6),
-                )
-                .clicked()
-            {
-                self.history.clear();
-                crate::config::save_history(&self.history);
-            }
-            ui.label(
-                RichText::new(format!("{} entries", self.history.len()))
-                    .size(12.0)
-                    .color(theme.dim),
-            );
-        });
-        ui.add_space(6.0);
-        let query = self.history_query.to_lowercase();
-        let rows: Vec<(usize, HistoryEntry)> = self
-            .history
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                query.is_empty()
-                    || e.text.to_lowercase().contains(&query)
-                    || e.result.to_lowercase().contains(&query)
-            })
-            .map(|(i, e)| (i, e.clone()))
-            .collect();
-        let mut remove: Option<usize> = None;
-        let mut copy: Option<String> = None;
-        egui::ScrollArea::vertical()
-            .id_salt("history")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (index, entry) in &rows {
-                    Frame::new()
-                        .fill(theme.c1)
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(engine::service_style(&entry.service).0)
-                                        .size(11.0)
-                                        .color(theme.primary),
-                                );
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} → {}",
-                                        lang::lang_name(&entry.source, false),
-                                        lang::lang_name(&entry.target, false)
-                                    ))
-                                    .size(11.0)
-                                    .color(theme.dim),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.add(egui::Button::new("×").fill(theme.c2)).clicked() {
-                                        remove = Some(*index);
-                                    }
-                                    if ui.add(egui::Button::new("⧉").fill(theme.c2)).clicked() {
-                                        copy = Some(entry.result.clone());
-                                    }
-                                });
-                            });
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&entry.text).size(13.0).color(theme.dim),
-                                )
-                                .wrap(),
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&entry.result).size(14.0).color(theme.fg),
-                                )
-                                .wrap()
-                                .selectable(true),
-                            );
-                        });
-                    ui.add_space(4.0);
-                }
-            });
-        if let Some(text) = copy {
-            self.copy_to_clipboard(ui.ctx(), &text);
-        }
-        if let Some(index) = remove {
-            self.history.remove(index);
-            crate::config::save_history(&self.history);
-        }
-    }
-
-    fn settings_about(&mut self, ui: &mut Ui) {
-        self.settings_header(ui, "About", "关于");
-        self.section(ui, "pot-rust", "pot-rust").show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("{} {APP_VERSION}", crate::config::APP_NAME)).size(16.0).strong());
-            ui.label(
-                RichText::new(self.tr(
-                    "A cross-platform text translation and OCR tool, rebuilt in Rust.",
-                    "跨平台文本翻译与截图识别工具，使用 Rust 重写。",
-                ))
-                .size(13.0)
-                .color(self.theme.dim),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(self.tr(
-                    "This build keeps the original's compact window, parallel translation cards, history, screenshot OCR and tray icon.",
-                    "此版本保留原版的紧凑窗口、多服务并行结果、历史记录、截图识别和托盘图标。",
-                ))
-                .size(12.0)
-                .color(self.theme.dim),
-            );
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(self.tr("Configuration folder", "配置目录"))
-                    .size(12.0)
-                    .color(self.theme.dim),
-            );
-            ui.label(
-                RichText::new(crate::config::base_dir().display().to_string())
-                    .size(12.0)
-                    .monospace()
-                    .color(self.theme.fg),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Open config folder", "打开配置目录"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    open_folder(&crate::config::base_dir().display().to_string());
-                }
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Open plugin folder", "打开插件目录"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    open_folder(&crate::plugin::folder_text());
-                }
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Open cache folder", "打开缓存目录"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    open_folder(&crate::config::cache_dir().display().to_string());
-                }
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Hide to tray", "最小化到托盘"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    self.hide_translate(ui.ctx());
-                    self.close_settings(ui.ctx());
-                }
-                if ui
-                    .add(
-                        egui::Button::new(self.tr("Quit pot-rust", "退出 pot-rust"))
-                            .fill(self.theme.c3)
-                            .corner_radius(6),
-                    )
-                    .clicked()
-                {
-                    self.quit(ui.ctx());
-                }
-            });
-        });
-    }
-
     fn settings_view(&mut self, ui: &mut Ui) {
         neo::settings_view(self, ui);
     }
@@ -3862,7 +2102,7 @@ impl PotApp {
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(10, 6))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(text).size(12.0).color(self.theme.fg));
+                            ui.label(RichText::new(text).size(fs(12.0)).color(self.theme.fg));
                         });
                 });
             ctx.request_repaint();
@@ -3883,6 +2123,7 @@ impl PotApp {
         let ctx = &ctx;
         self.apply_settings(ctx);
         self.handle_messages(ctx);
+        self.flush_history_if_due(ctx);
         self.poll_clipboard(ctx);
         self.dynamic_tick(ctx);
         self.center_settings_once(ctx);
@@ -4415,17 +2656,6 @@ fn clip(text: &str, max: usize) -> String {
     out
 }
 
-fn toggle_row(ui: &mut Ui, label: &str, value: &mut bool, fg: Color32) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(14.0).color(fg));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            changed = ui.checkbox(value, "").changed();
-        });
-    });
-    changed
-}
-
 fn first_existing(paths: &[&str]) -> Option<PathBuf> {
     paths.iter().map(PathBuf::from).find(|p| p.exists())
 }
@@ -4574,155 +2804,398 @@ fn font_families() -> &'static Vec<String> {
     })
 }
 
-/// Resolves a font family to a loadable file with fontconfig. On Windows/macOS
-/// the picker is empty, so this is only reached with "default".
-fn font_file(family: &str) -> Option<PathBuf> {
+/// Cached option list for the font pickers; avoids cloning every installed font
+/// name twice on each settings frame.
+fn font_options() -> &'static Vec<(String, String)> {
+    static OPTIONS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    OPTIONS.get_or_init(|| {
+        let mut options = vec![("default".to_string(), "默认".to_string())];
+        options.extend(font_families().iter().map(|f| (f.clone(), f.clone())));
+        options
+    })
+}
+
+fn installed_family(name: &str) -> Option<String> {
+    let lower = name.to_lowercase();
+    font_families()
+        .iter()
+        .find(|family| family.to_lowercase() == lower)
+        .cloned()
+}
+
+fn fc_match_family(spec: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let out = std::process::Command::new("fc-match")
+            .args(["--format", "%{family}", spec])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let family = text.lines().next()?.split(',').next()?.trim();
+        if family.is_empty() {
+            None
+        } else {
+            Some(family.to_string())
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = spec;
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct BaseFonts {
+    pub english: Option<String>,
+    pub localized: Option<String>,
+    pub math: Option<String>,
+}
+
+/// Detects the machine's base Latin, localized (zh-CN) and math fonts once.
+pub(super) fn base_fonts() -> &'static BaseFonts {
+    static BASE: std::sync::OnceLock<BaseFonts> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        let mut result = BaseFonts::default();
+        result.english = fc_match_family("sans-serif:lang=en").or_else(|| {
+            ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial"]
+                .iter()
+                .find_map(|name| installed_family(name))
+        });
+        for candidate in [
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+            "Sarasa UI K",
+            "Sarasa UI SC",
+            "WenQuanYi Zen Hei",
+            "WenQuanYi Micro Hei",
+        ] {
+            if let Some(family) = installed_family(candidate) {
+                result.localized = Some(family);
+                break;
+            }
+        }
+        if result.localized.is_none() {
+            result.localized = fc_match_family("sans-serif:lang=zh-cn");
+        }
+        for candidate in [
+            "Latin Modern Math",
+            "STIX Two Math",
+            "XITS Math",
+            "Noto Sans Math",
+            "DejaVu Math TeX Gyre",
+            "Libertinus Math",
+            "Asana Math",
+            "TeX Gyre Termes Math",
+            "Cambria Math",
+        ] {
+            if let Some(family) = installed_family(candidate) {
+                result.math = Some(family);
+                break;
+            }
+        }
+        if result.math.is_none() {
+            result.math = font_families()
+                .iter()
+                .find(|family| family.to_lowercase().contains("math"))
+                .cloned();
+        }
+        result
+    })
+}
+
+/// (role key, display label, detected family) for the built-in base fonts.
+pub(super) fn base_font_entries() -> Vec<(&'static str, &'static str, String)> {
+    let base = base_fonts();
+    let mut entries = Vec::new();
+    if let Some(family) = &base.english {
+        entries.push(("english", "英文", family.clone()));
+    }
+    if let Some(family) = &base.localized {
+        entries.push(("localized", "本地化", family.clone()));
+    }
+    if let Some(family) = &base.math {
+        entries.push(("math", "数学", family.clone()));
+    }
+    entries
+}
+
+fn append_builtin_fonts(mut list: Vec<String>, disabled: &[String]) -> Vec<String> {
+    for (role, _, family) in base_font_entries() {
+        if disabled.iter().any(|item| item == role) {
+            continue;
+        }
+        if !list.iter().any(|item| item == &family) {
+            list.push(family);
+        }
+    }
+    list
+}
+
+/// Returns the effective UI / translation-source / translation-target stacks
+/// including active built-in base fonts.
+pub(super) fn effective_font_stacks(cfg: &Config) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let ui = append_builtin_fonts(cfg.app_fonts.clone(), &cfg.disabled_base_fonts);
+    if cfg.translate_share_ui_fonts {
+        (ui.clone(), ui.clone(), ui)
+    } else {
+        let source_base = cfg
+            .translate_source_fonts
+            .clone()
+            .unwrap_or_else(|| cfg.app_fonts.clone());
+        let target_base = cfg
+            .translate_target_fonts
+            .clone()
+            .unwrap_or_else(|| cfg.app_fonts.clone());
+        let source = append_builtin_fonts(source_base, &cfg.disabled_base_fonts);
+        let target = append_builtin_fonts(target_base, &cfg.disabled_base_fonts);
+        (ui, source, target)
+    }
+}
+
+/// Resolves a font family and weight to a concrete file and face index with
+/// fontconfig. The index matters for collections such as Noto Sans CJK TTC.
+fn font_face(family: &str, weight: &str) -> Option<(PathBuf, u32)> {
     if family.is_empty() || family == "default" {
         return None;
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(out) = std::process::Command::new("fc-match")
-            .args(["--format", "%{file}", family])
-            .output()
-        {
-            let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-            if path.exists() {
-                return Some(path);
-            }
-        }
-    }
-    None
-}
-
-/// The same family at a heavier weight. Fontconfig picks the closest face, so
-/// this works for any installed family; `regular` keeps the family's normal face.
-fn font_file_weight(family: &str, weight: &str) -> Option<PathBuf> {
-    if weight == "regular" || family.is_empty() || family == "default" {
-        return font_file(family);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let spec = format!(
-            "{}:weight={}",
-            family,
-            if weight == "bold" { "bold" } else { "medium" }
-        );
-        if let Ok(out) = std::process::Command::new("fc-match")
-            .args(["--format", "%{file}", &spec])
-            .output()
-        {
-            let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-            if path.exists() {
-                return Some(path);
-            }
-        }
-    }
-    font_file(family)
-}
-
-fn install_fonts(
-    ctx: &egui::Context,
-    dark: bool,
-    font_size: f32,
-    app_font: &str,
-    fallback_font: &str,
-    font_weight: &str,
-) {
-    let mut fonts = FontDefinitions::default();
-    let latin_regular = [
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "C:\\Windows\\Fonts\\segoeui.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-    ];
-    let latin_heavy = [
-        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-    ];
-    let latin = font_file_weight(app_font, font_weight).or_else(|| {
-        if font_weight == "regular" {
-            first_existing(&latin_regular)
+        let spec = if weight == "regular" {
+            family.to_string()
         } else {
-            first_existing(&latin_heavy)
+            format!(
+                "{family}:weight={}",
+                if weight == "bold" { "bold" } else { "medium" }
+            )
+        };
+        let out = std::process::Command::new("fc-match")
+            .args(["--format", "%{file}\n%{index}", &spec])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut lines = text.lines();
+        let path = PathBuf::from(lines.next()?.trim());
+        if !path.exists() {
+            return None;
         }
-    });
-    if let Some(path) = latin {
-        if let Ok(bytes) = std::fs::read(&path) {
-            let mut data = FontData::from_owned(bytes);
-            if path
-                .extension()
-                .map(|e| e.to_string_lossy() == "ttc")
-                .unwrap_or(false)
-            {
-                data.index = 0;
-            }
-            fonts.font_data.insert("app_latin".into(), Arc::new(data));
-            if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-                list.insert(0, "app_latin".into());
-            }
-        }
+        let index = lines
+            .next()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        return Some((path, index));
     }
-    let cjk_regular = [
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/local/share/fonts/my-fonts/Sarasa-SuperTTC.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
-    ];
-    let cjk_heavy = [
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/local/share/fonts/my-fonts/Sarasa-SuperTTC.ttc",
-        "C:\\Windows\\Fonts\\msyhbd.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
-    ];
-    let cjk = if font_weight == "regular" {
-        first_existing(&cjk_regular)
-    } else {
-        first_existing(&cjk_heavy)
-    };
-    if let Some(path) = cjk {
-        if let Ok(bytes) = std::fs::read(&path) {
-            let mut data = FontData::from_owned(bytes);
-            data.index = 0;
-            fonts.font_data.insert("app_cjk".into(), Arc::new(data));
-            if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-                list.push("app_cjk".into());
-            }
-            if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
-                list.push("app_cjk".into());
-            }
-        }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (family, weight);
+        None
     }
-    if let Some(path) = font_file(fallback_font) {
-        if let Ok(bytes) = std::fs::read(&path) {
-            let mut data = FontData::from_owned(bytes);
-            data.index = 0;
-            fonts.font_data.insert("app_fallback".into(), Arc::new(data));
-            if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-                list.push("app_fallback".into());
-            }
-            if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
-                list.push("app_fallback".into());
-            }
-        }
-    }
-    ctx.set_fonts(fonts);
+}
 
+const SOURCE_FONT_FAMILY: &str = "pot-source";
+const TARGET_FONT_FAMILY: &str = "pot-target";
+
+fn source_font_family() -> FontFamily {
+    FontFamily::Name(SOURCE_FONT_FAMILY.into())
+}
+
+fn target_font_family() -> FontFamily {
+    FontFamily::Name(TARGET_FONT_FAMILY.into())
+}
+
+fn normalize_weight(weight: &str) -> &'static str {
+    match weight {
+        "bold" => "bold",
+        "medium" => "medium",
+        _ => "regular",
+    }
+}
+
+struct CachedFontDefinitions {
+    key: (String, String, String, String, String, String),
+    defs: FontDefinitions,
+}
+
+static FONT_CACHE: std::sync::OnceLock<Mutex<Option<CachedFontDefinitions>>> =
+    std::sync::OnceLock::new();
+
+/// Loads the font files only when a font list or one of the weights changes.
+/// Theme and font-size changes call `apply_style` instead, so they never re-read
+/// large TTC files (Sarasa SuperTTC is ~793 MB on this machine).
+fn ensure_fonts(
+    ctx: &egui::Context,
+    ui_fonts: &[String],
+    source_fonts: &[String],
+    target_fonts: &[String],
+    ui_weight: &str,
+    source_weight: &str,
+    target_weight: &str,
+) {
+    let key = (
+        ui_fonts.join("\u{1f}"),
+        source_fonts.join("\u{1f}"),
+        target_fonts.join("\u{1f}"),
+        normalize_weight(ui_weight).to_string(),
+        normalize_weight(source_weight).to_string(),
+        normalize_weight(target_weight).to_string(),
+    );
+    let cache = FONT_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut slot) = cache.lock() {
+        if let Some(cached) = slot.as_ref() {
+            if cached.key == key {
+                ctx.set_fonts(cached.defs.clone());
+                return;
+            }
+        }
+        let defs = load_font_definitions(
+            ui_fonts,
+            source_fonts,
+            target_fonts,
+            &key.3,
+            &key.4,
+            &key.5,
+        );
+        ctx.set_fonts(defs.clone());
+        *slot = Some(CachedFontDefinitions { key, defs });
+    } else {
+        ctx.set_fonts(load_font_definitions(
+            ui_fonts,
+            source_fonts,
+            target_fonts,
+            normalize_weight(ui_weight),
+            normalize_weight(source_weight),
+            normalize_weight(target_weight),
+        ));
+    }
+}
+
+/// Maps a font file read-only and keeps the mapping for the process lifetime.
+/// The font stack can point at large collections (Sarasa SuperTTC is ~793 MB);
+/// reading such a file into a `Vec` costs its full size in anonymous memory,
+/// while a mapping only faults in the tables and glyphs actually used.
+fn font_bytes(path: &std::path::Path) -> Option<&'static [u8]> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, &'static [u8]>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().ok()?;
+    if let Some(bytes) = map.get(path) {
+        return Some(*bytes);
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() == 0 {
+        return None;
+    }
+    // SAFETY: the file is opened read-only and the mapping lives for the whole
+    // process; the font files are not modified while the app runs.
+    let mmap = unsafe { memmap2::Mmap::map(&file).ok()? };
+    let bytes: &'static [u8] = &*Box::leak(Box::new(mmap));
+    map.insert(path.to_path_buf(), bytes);
+    Some(bytes)
+}
+
+fn ensure_font_key(
+    fonts: &mut FontDefinitions,
+    cache: &mut HashMap<(PathBuf, u32), String>,
+    path: &std::path::Path,
+    index: u32,
+) -> Option<String> {
+    let cache_key = (path.to_path_buf(), index);
+    if let Some(key) = cache.get(&cache_key) {
+        return Some(key.clone());
+    }
+    let mut data = FontData::from_static(font_bytes(path)?);
+    data.index = index;
+    let key = format!("pot_font_{}", fonts.font_data.len());
+    fonts.font_data.insert(key.clone(), Arc::new(data));
+    cache.insert(cache_key, key.clone());
+    Some(key)
+}
+
+fn push_unique(list: &mut Vec<String>, key: String) {
+    if !list.contains(&key) {
+        list.push(key);
+    }
+}
+
+/// Resolves an ordered font-family priority stack for one weight.
+fn load_font_keys(
+    fonts: &mut FontDefinitions,
+    cache: &mut HashMap<(PathBuf, u32), String>,
+    families: &[String],
+    weight: &str,
+) -> Vec<String> {
+    let mut keys = Vec::new();
+    for family in families {
+        let family = family.trim();
+        if family.is_empty() || family == "default" {
+            continue;
+        }
+        if let Some((path, index)) = font_face(family, weight) {
+            if let Some(key) = ensure_font_key(fonts, cache, &path, index) {
+                push_unique(&mut keys, key);
+            }
+        }
+    }
+    keys
+}
+
+fn compose_family(base: &[String], keys: &[String]) -> Vec<String> {
+    let mut list = keys.to_vec();
+    list.extend(base.iter().cloned());
+    list
+}
+
+fn load_font_definitions(
+    ui_fonts: &[String],
+    source_fonts: &[String],
+    target_fonts: &[String],
+    ui_weight: &str,
+    source_weight: &str,
+    target_weight: &str,
+) -> FontDefinitions {
+    let ui_weight = normalize_weight(ui_weight);
+    let source_weight = normalize_weight(source_weight);
+    let target_weight = normalize_weight(target_weight);
+    let mut fonts = FontDefinitions::default();
+    let base_prop = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let base_mono = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut file_cache: HashMap<(PathBuf, u32), String> = HashMap::new();
+    let ui_keys = load_font_keys(&mut fonts, &mut file_cache, ui_fonts, ui_weight);
+    let source_keys = load_font_keys(&mut fonts, &mut file_cache, source_fonts, source_weight);
+    let target_keys = load_font_keys(&mut fonts, &mut file_cache, target_fonts, target_weight);
+
+    fonts.families.insert(
+        FontFamily::Proportional,
+        compose_family(&base_prop, &ui_keys),
+    );
+    fonts.families.insert(
+        FontFamily::Monospace,
+        compose_family(&base_mono, &ui_keys),
+    );
+    fonts.families.insert(
+        FontFamily::Name(SOURCE_FONT_FAMILY.into()),
+        compose_family(&base_prop, &source_keys),
+    );
+    fonts.families.insert(
+        FontFamily::Name(TARGET_FONT_FAMILY.into()),
+        compose_family(&base_prop, &target_keys),
+    );
+    fonts
+}
+
+fn apply_style(ctx: &egui::Context, dark: bool, font_size: f32) {
+    CURRENT_DARK.store(dark, Ordering::Relaxed);
+    CURRENT_FONT_SIZE.store(font_size.to_bits(), Ordering::Relaxed);
     let mut style = (*ctx.global_style()).clone();
     style.text_styles.insert(
         egui::TextStyle::Body,
@@ -4731,6 +3204,14 @@ fn install_fonts(
     style.text_styles.insert(
         egui::TextStyle::Button,
         FontId::new(font_size, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Small,
+        FontId::new(fs(11.0), FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Heading,
+        FontId::new(fs(22.0), FontFamily::Proportional),
     );
     style.spacing.item_spacing = Vec2::new(6.0, 6.0);
     style.spacing.button_padding = Vec2::new(8.0, 4.0);
@@ -4756,12 +3237,15 @@ fn install_fonts(
     visuals.widgets.active.bg_stroke = Stroke::NONE;
     visuals.window_corner_radius = CornerRadius::same(10);
     style.visuals = visuals;
-    ctx.set_global_style(style);
+    // Switch the active theme first: set_global_style writes only the currently
+    // active theme's style, so doing this in the opposite order made the new
+    // theme fall back to egui's default visuals on the next frame.
     ctx.set_theme(if dark {
         egui::Theme::Dark
     } else {
         egui::Theme::Light
     });
+    ctx.set_global_style(style);
 }
 
 fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -5141,3 +3625,4 @@ fn niri_window_rect(w: f64, h: f64) -> Option<crate::clickguard::Rect> {
         h: sh,
     })
 }
+

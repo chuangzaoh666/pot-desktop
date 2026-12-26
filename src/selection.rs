@@ -19,6 +19,7 @@
 //! nothing can be read, the report says which step failed.
 
 use serde::Serialize;
+use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -290,9 +291,6 @@ fn copy_tool_name() -> String {
         if which("xdotool") {
             return "xdotool".into();
         }
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() && which("wtype") {
-            return "wtype".into();
-        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -381,22 +379,36 @@ fn run_text(program: &str, args: &[&str], timeout_ms: u64) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Drain stdout on a helper thread so a large selection cannot fill the pipe
+    // and block the child before it exits.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
     let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(_)) => {
-                let out = child.wait_with_output().ok()?;
-                return Some(String::from_utf8_lossy(&out.stdout).to_string());
+                let bytes = reader.join().ok()?;
+                return Some(String::from_utf8_lossy(&bytes).to_string());
             }
             Ok(None) => {
                 if started.elapsed() > Duration::from_millis(timeout_ms) {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = reader.join();
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => return None,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
         }
     }
 }

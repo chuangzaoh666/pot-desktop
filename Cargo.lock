@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "pot_translate"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -3235,6 +3235,7 @@ dependencies = [
  "libc",
  "lingua",
  "md-5",
+ "memmap2",
  "rquickjs",
  "rusqlite",
  "serde",

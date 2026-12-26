@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 pub const APP_NAME: &str = "pot-rust";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -12,12 +14,31 @@ pub struct Config {
     // Appearance
     pub app_theme: String,
     pub app_language: String,
+    /// Legacy single-font fields, migrated into `app_fonts` on load.
     pub app_font: String,
     pub app_fallback_font: String,
+    /// Ordered UI font-family priority list (highest priority first). The first
+    /// family that contains a glyph supplies it, so a Latin monospace family
+    /// can sit before a CJK family to get "Latin monospace, Chinese other".
+    pub app_fonts: Vec<String>,
+    /// Built-in base font roles disabled in developer mode.
+    pub disabled_base_fonts: Vec<String>,
+    /// When true, translation source/target reuse the UI font list.
+    pub translate_share_ui_fonts: bool,
+    /// Separate source/target font lists when `translate_share_ui_fonts` is false.
+    /// `None` inherits the UI list.
+    pub translate_source_fonts: Option<Vec<String>>,
+    pub translate_target_fonts: Option<Vec<String>>,
     pub app_font_size: f32,
-    /// Text weight: `regular`, `medium` or `bold`. Added for this rebuild, so it
-    /// is not one of the original's config keys.
+    /// Font size for the source/result text in the translation window.
+    pub translate_source_font_size: f32,
+    pub translate_target_font_size: f32,
+    /// UI text weight: `regular`, `medium` or `bold`.
     pub app_font_weight: String,
+    /// Translation source text weight (the input card in the translation window).
+    pub translate_source_font_weight: String,
+    /// Translation result text weight (service cards in the translation window).
+    pub translate_target_font_weight: String,
     /// Whole-window UI zoom in percent (80–150). Added for this rebuild.
     pub app_ui_scale: f32,
     pub transparent: bool,
@@ -25,6 +46,8 @@ pub struct Config {
 
     // General
     pub check_update: bool,
+    /// File log threshold: `debug`, `info`, `warn` or `error`.
+    pub log_level: String,
 
     // Translation
     #[serde(alias = "translate_service_list")]
@@ -135,12 +158,22 @@ impl Default for Config {
             app_language: crate::mechanics::APP_LANGUAGE.into(),
             app_font: "default".into(),
             app_fallback_font: "default".into(),
+            app_fonts: Vec::new(),
+            disabled_base_fonts: Vec::new(),
+            translate_share_ui_fonts: true,
+            translate_source_fonts: None,
+            translate_target_fonts: None,
             app_font_size: 16.0,
+            translate_source_font_size: 16.0,
+            translate_target_font_size: 16.0,
             app_font_weight: "regular".into(),
+            translate_source_font_weight: "regular".into(),
+            translate_target_font_weight: "regular".into(),
             app_ui_scale: 100.0,
             transparent: true,
             dev_mode: false,
             check_update: true,
+            log_level: "debug".into(),
 
             translate_engines: vec!["mymemory".into(), "local".into()],
             translate_source_language: "auto".into(),
@@ -231,8 +264,45 @@ pub fn log_path() -> PathBuf {
     base_dir().join("pot-rust.log")
 }
 
-/// Append one timestamped line to the log. Logging never fails the app.
-pub fn append_log(message: &str) {
+/// Writes via a temporary file in the same directory and renames it into place,
+/// so a crash or kill cannot leave a truncated config/history file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Current file log threshold. Higher number = more verbose.
+static LOG_LEVEL: AtomicU8 = AtomicU8::new(3);
+
+fn log_rank(level: &str) -> u8 {
+    match level.to_ascii_lowercase().as_str() {
+        "error" => 0,
+        "warn" => 1,
+        "info" => 2,
+        "debug" => 3,
+        _ => 3,
+    }
+}
+
+pub fn set_log_level(level: &str) {
+    LOG_LEVEL.store(log_rank(level), Ordering::Relaxed);
+}
+
+pub fn append_log_at(level: &str, message: &str) {
+    if log_rank(level) > LOG_LEVEL.load(Ordering::Relaxed) {
+        return;
+    }
     let dir = base_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -249,6 +319,11 @@ pub fn append_log(message: &str) {
     {
         let _ = writeln!(file, "[{stamp}] {message}");
     }
+}
+
+/// Append one timestamped line to the log. Logging never fails the app.
+pub fn append_log(message: &str) {
+    append_log_at("info", message);
 }
 
 /// `~/.config/NeoPot`, where the patched original kept its settings. Read-only:
@@ -292,7 +367,10 @@ impl Config {
             None => Self::default(),
         };
         cfg.absorb_legacy();
+        cfg.migrate_fonts();
+        cfg.migrate_translate_font_sizes(text.as_deref());
         cfg.ensure_window_defaults(text.as_deref());
+        set_log_level(&cfg.log_level);
         if std::env::var_os("POT_DEBUG_PLUGIN_CONFIG").is_some() {
             eprintln!(
                 "loaded plugin_configs: {}",
@@ -333,6 +411,42 @@ impl Config {
             if size.height > 0.0 {
                 self.translate_window_height = size.height;
             }
+        }
+    }
+
+    /// Converts the old `app_font` + `app_fallback_font` pair into the ordered
+    /// font list, keeping the previous order when `app_fonts` is absent.
+    fn migrate_fonts(&mut self) {
+        let mut fonts = Vec::new();
+        let source: Vec<String> = if self.app_fonts.is_empty() {
+            vec![self.app_font.clone(), self.app_fallback_font.clone()]
+        } else {
+            self.app_fonts.clone()
+        };
+        for name in source {
+            let name = name.trim();
+            if name.is_empty() || name == "default" {
+                continue;
+            }
+            if !fonts.iter().any(|f: &String| f == name) {
+                fonts.push(name.to_string());
+            }
+        }
+        self.app_fonts = fonts;
+    }
+
+    /// Older configs tied translation text size to the UI font size. When the
+    /// new independent fields are absent, inherit the old UI size once.
+    fn migrate_translate_font_sizes(&mut self, on_disk: Option<&str>) {
+        let Some(text) = on_disk else { return };
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        if !map.contains_key("translate_source_font_size") {
+            self.translate_source_font_size = self.app_font_size;
+        }
+        if !map.contains_key("translate_target_font_size") {
+            self.translate_target_font_size = self.app_font_size;
         }
     }
 
@@ -393,9 +507,8 @@ impl Config {
             }
         }
         if changed && std::env::var_os("POT_NO_SAVE").is_none() {
-            let _ = std::fs::create_dir_all(base_dir());
             if let Ok(text) = serde_json::to_string_pretty(&root) {
-                let _ = std::fs::write(Self::path(), text);
+                let _ = write_atomic(&Self::path(), text.as_bytes());
             }
         }
     }
@@ -403,15 +516,14 @@ impl Config {
     pub fn save(&self) {
         // Saved-picture mode must never write the demo services or window
         // overrides into a real config file.
+        set_log_level(&self.log_level);
         if std::env::var_os("POT_NO_SAVE").is_some() {
             return;
         }
-        let dir = base_dir();
-        let _ = std::fs::create_dir_all(&dir);
         let mut copy = self.clone();
         copy.extra.clear();
         if let Ok(text) = serde_json::to_string_pretty(&copy) {
-            let _ = std::fs::write(Self::path(), text);
+            let _ = write_atomic(&Self::path(), text.as_bytes());
         }
     }
 
@@ -570,13 +682,40 @@ fn clean_secret(value: Value) -> Value {
     }
 }
 
+/// Cached parse of NeoPot's `config.json`, refreshed when its mtime changes.
+/// `plugin_config` is called on every plugin translation; without this cache
+/// each call read and parsed the whole old config.
+static NEOPOT_CONFIG: OnceLock<Mutex<Option<(Option<std::time::SystemTime>, Option<Value>)>>> =
+    OnceLock::new();
+
+fn neopot_config() -> Option<Value> {
+    let path = neopot_dir()?.join("config.json");
+    let mtime = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok();
+    let cache = NEOPOT_CONFIG.get_or_init(|| Mutex::new(None));
+    if let Ok(mut slot) = cache.lock() {
+        if let Some((cached_mtime, cached_value)) = slot.as_ref() {
+            if *cached_mtime == mtime {
+                return cached_value.clone();
+            }
+        }
+        let value = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        *slot = Some((mtime, value.clone()));
+        return value;
+    }
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+}
+
 /// Reads the original's `config.json` and returns the settings for one plugin
 /// folder, whether they are stored under the folder name or a `plugin:` key.
 fn original_plugin_config(name: &str) -> Option<Value> {
     let folder = service_folder(name);
-    let dir = neopot_dir()?;
-    let text = std::fs::read_to_string(dir.join("config.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
+    let value = neopot_config()?;
     let map = value.as_object()?;
     let mut merged = serde_json::Map::new();
     for (key, value) in map {
@@ -621,9 +760,8 @@ pub fn load_history() -> Vec<HistoryEntry> {
 }
 
 pub fn save_history(entries: &[HistoryEntry]) {
-    let _ = std::fs::create_dir_all(base_dir());
-    if let Ok(text) = serde_json::to_string_pretty(entries) {
-        let _ = std::fs::write(history_path(), text);
+    if let Ok(text) = serde_json::to_string(entries) {
+        let _ = write_atomic(&history_path(), text.as_bytes());
     }
 }
 

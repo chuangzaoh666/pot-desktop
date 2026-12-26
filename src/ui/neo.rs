@@ -12,20 +12,116 @@ use egui::{pos2, vec2, Rect, Sense, StrokeKind};
 const SIDEBAR_W: f32 = 228.0;
 const HEADER_H: f32 = 44.0;
 const TAB_ROW_H: f32 = 52.0;
-const BG: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
-const HEADER_BG: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
-const CARD: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
-const CARD_SOFT: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
-const LINE: Color32 = Color32::from_rgb(0x3b, 0x3b, 0x3b);
-const TEXT: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
-const DIM: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
-const FAINT: Color32 = Color32::from_rgb(0x7a, 0x7a, 0x7a);
-const ACCENT: Color32 = Color32::from_rgb(0x47, 0xc7, 0xe2);
-const DANGER: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x72);
-const CHIP: Color32 = Color32::from_rgb(0x2f, 0x2f, 0x2f);
-const BTN: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-const TAB_TRACK: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
-const TAB_ON: Color32 = Color32::from_rgb(0x48, 0x48, 0x48);
+#[derive(Clone, Copy)]
+struct Palette {
+    bg: Color32,
+    header_bg: Color32,
+    panel: Color32,
+    panel_border: Color32,
+    card: Color32,
+    line: Color32,
+    text: Color32,
+    dim: Color32,
+    faint: Color32,
+    accent: Color32,
+    danger: Color32,
+    chip: Color32,
+    btn: Color32,
+    tab_track: Color32,
+    tab_on: Color32,
+    input_bg: Color32,
+    hover: Color32,
+    hover_strong: Color32,
+    hover_border: Color32,
+    toggle_off: Color32,
+    title: Color32,
+    icon: Color32,
+    nav_active: Color32,
+    nav_hover: Color32,
+    nav_icon_active: Color32,
+    nav_icon: Color32,
+    nav_text: Color32,
+    tab_text: Color32,
+    button_text: Color32,
+}
+
+impl Palette {
+    fn dark() -> Self {
+        Self {
+            bg: Color32::from_rgb(0x28, 0x28, 0x28),
+            header_bg: Color32::from_rgb(0x20, 0x20, 0x20),
+            panel: Color32::from_rgb(0x2a, 0x2a, 0x2a),
+            panel_border: Color32::from_rgb(0x35, 0x35, 0x35),
+            card: Color32::from_rgb(0x30, 0x30, 0x30),
+            line: Color32::from_rgb(0x3b, 0x3b, 0x3b),
+            text: Color32::from_rgb(0xe8, 0xe8, 0xe8),
+            dim: Color32::from_rgb(0x9a, 0x9a, 0x9a),
+            faint: Color32::from_rgb(0x7a, 0x7a, 0x7a),
+            accent: Color32::from_rgb(0x47, 0xc7, 0xe2),
+            danger: Color32::from_rgb(0xe0, 0x5a, 0x72),
+            chip: Color32::from_rgb(0x2f, 0x2f, 0x2f),
+            btn: Color32::from_rgb(0x3a, 0x3a, 0x3a),
+            tab_track: Color32::from_rgb(0x38, 0x38, 0x38),
+            tab_on: Color32::from_rgb(0x48, 0x48, 0x48),
+            input_bg: Color32::from_rgb(0x28, 0x28, 0x28),
+            hover: Color32::from_rgb(0x3a, 0x3a, 0x3a),
+            hover_strong: Color32::from_rgb(0x42, 0x42, 0x42),
+            hover_border: Color32::from_rgb(0x4d, 0x4d, 0x4d),
+            toggle_off: Color32::from_rgb(0x3a, 0x3a, 0x3a),
+            title: Color32::from_rgb(0xa8, 0xa8, 0xa8),
+            icon: Color32::from_rgb(0xc8, 0xc8, 0xc8),
+            nav_active: Color32::from_rgb(0x35, 0x35, 0x35),
+            nav_hover: Color32::from_rgb(0x2d, 0x2d, 0x2d),
+            nav_icon_active: Color32::from_rgb(0xdc, 0xdc, 0xdc),
+            nav_icon: Color32::from_rgb(0xb6, 0xb6, 0xb6),
+            nav_text: Color32::from_rgb(0xd6, 0xd6, 0xd6),
+            tab_text: Color32::from_rgb(0x8a, 0x8a, 0x8a),
+            button_text: Color32::from_rgb(0xac, 0xac, 0xac),
+        }
+    }
+
+    fn light() -> Self {
+        Self {
+            bg: Color32::from_rgb(0xf2, 0xf3, 0xf5),
+            header_bg: Color32::from_rgb(0xe6, 0xe8, 0xeb),
+            panel: Color32::from_rgb(0xff, 0xff, 0xff),
+            panel_border: Color32::from_rgb(0xd7, 0xdb, 0xe0),
+            card: Color32::from_rgb(0xff, 0xff, 0xff),
+            line: Color32::from_rgb(0xd2, 0xd7, 0xde),
+            text: Color32::from_rgb(0x1f, 0x23, 0x28),
+            dim: Color32::from_rgb(0x5c, 0x63, 0x70),
+            faint: Color32::from_rgb(0x7c, 0x84, 0x90),
+            accent: Color32::from_rgb(0x17, 0x98, 0xb5),
+            danger: Color32::from_rgb(0xcf, 0x3f, 0x58),
+            chip: Color32::from_rgb(0xee, 0xf1, 0xf4),
+            btn: Color32::from_rgb(0xe3, 0xe7, 0xec),
+            tab_track: Color32::from_rgb(0xe4, 0xe8, 0xed),
+            tab_on: Color32::from_rgb(0xff, 0xff, 0xff),
+            input_bg: Color32::from_rgb(0xff, 0xff, 0xff),
+            hover: Color32::from_rgb(0xe9, 0xed, 0xf1),
+            hover_strong: Color32::from_rgb(0xdf, 0xe5, 0xeb),
+            hover_border: Color32::from_rgb(0xb8, 0xc0, 0xca),
+            toggle_off: Color32::from_rgb(0xb9, 0xc0, 0xc8),
+            title: Color32::from_rgb(0x5c, 0x63, 0x70),
+            icon: Color32::from_rgb(0x4b, 0x54, 0x60),
+            nav_active: Color32::from_rgb(0xdf, 0xe9, 0xed),
+            nav_hover: Color32::from_rgb(0xe8, 0xed, 0xf0),
+            nav_icon_active: Color32::from_rgb(0x1f, 0x23, 0x28),
+            nav_icon: Color32::from_rgb(0x5c, 0x63, 0x70),
+            nav_text: Color32::from_rgb(0x2b, 0x31, 0x38),
+            tab_text: Color32::from_rgb(0x6b, 0x72, 0x80),
+            button_text: Color32::from_rgb(0x3d, 0x45, 0x50),
+        }
+    }
+}
+
+fn palette() -> Palette {
+    if super::is_dark_mode() {
+        Palette::dark()
+    } else {
+        Palette::light()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavIcon {
@@ -43,6 +139,14 @@ enum Modal {
     None,
     Add,
     Edit,
+}
+
+#[derive(Clone, Copy)]
+struct FontDrag {
+    target: usize,
+    from: usize,
+    started: std::time::Instant,
+    active: bool,
 }
 
 pub(super) struct NeoState {
@@ -65,6 +169,13 @@ pub(super) struct NeoState {
     names: std::collections::BTreeMap<String, String>,
     /// Custom endpoints typed in the edit dialog.
     urls: std::collections::BTreeMap<String, String>,
+    /// Active font list when UI and translation fonts are separate: 0 UI, 1 source, 2 target.
+    font_list_target: usize,
+    /// Open incremental font-search popup: (target, query).
+    font_picker: Option<(usize, String)>,
+    font_picker_focus: bool,
+    /// Long-press drag state for reordering the font priority list.
+    font_drag: Option<FontDrag>,
 }
 
 impl Default for NeoState {
@@ -82,6 +193,10 @@ impl Default for NeoState {
             disabled: BTreeSet::new(),
             names: Default::default(),
             urls: Default::default(),
+            font_list_target: 0,
+            font_picker: None,
+            font_picker_focus: false,
+            font_drag: None,
         }
     }
 }
@@ -101,14 +216,15 @@ struct ServiceItem {
 // ---------------------------------------------------------------------------
 
 fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
+    let p = palette();
     let (rect, mut resp) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
     let value = *on;
     let track = if value {
-        ACCENT
+        p.accent
     } else if resp.hovered() {
-        Color32::from_rgb(0x45, 0x45, 0x45)
+        p.hover
     } else {
-        Color32::from_rgb(0x3a, 0x3a, 0x3a)
+        p.toggle_off
     };
     ui.painter().rect_filled(rect, CornerRadius::same(12), track);
     let cx = if value {
@@ -126,13 +242,14 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
 }
 
 fn row(ui: &mut Ui, label: &str, height: f32, control: impl FnOnce(&mut Ui)) {
+    let p = palette();
     let width = ui.available_width();
     ui.allocate_ui_with_layout(
         vec2(width, height),
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(14.0);
-            ui.label(RichText::new(label).size(13.0).color(TEXT));
+            ui.label(RichText::new(label).size(fs(13.0)).color(p.text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(12.0);
                 control(ui);
@@ -142,9 +259,10 @@ fn row(ui: &mut Ui, label: &str, height: f32, control: impl FnOnce(&mut Ui)) {
 }
 
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let p = palette();
     Frame::new()
-        .fill(Color32::from_rgb(0x2a, 0x2a, 0x2a))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(0x35, 0x35, 0x35)))
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.panel_border))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin { left: 0, right: 0, top: 10, bottom: 10 })
         .show(ui, |ui| {
@@ -153,44 +271,35 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn soft_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    Frame::new()
-        .fill(CARD)
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(14, 11))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-}
-
 fn chip_style(ui: &mut Ui) {
+    let p = palette();
     let mut style = ui.style().as_ref().clone();
     let w = &mut style.visuals.widgets;
-    w.inactive.weak_bg_fill = CHIP;
-    w.inactive.bg_stroke = Stroke::new(1.0, LINE);
-    w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    w.hovered.weak_bg_fill = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-    w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x4a, 0x4a, 0x4a));
-    w.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    w.active.weak_bg_fill = TAB_ON;
-    w.active.bg_stroke = Stroke::new(1.0, LINE);
-    w.active.fg_stroke = Stroke::new(1.0, TEXT);
+    w.inactive.weak_bg_fill = p.chip;
+    w.inactive.bg_stroke = Stroke::new(1.0, p.line);
+    w.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    w.hovered.weak_bg_fill = p.hover;
+    w.hovered.bg_stroke = Stroke::new(1.0, p.hover_border);
+    w.hovered.fg_stroke = Stroke::new(1.0, p.text);
+    w.active.weak_bg_fill = p.tab_on;
+    w.active.bg_stroke = Stroke::new(1.0, p.line);
+    w.active.fg_stroke = Stroke::new(1.0, p.text);
     w.inactive.corner_radius = CornerRadius::same(8);
     w.hovered.corner_radius = CornerRadius::same(8);
     w.active.corner_radius = CornerRadius::same(8);
     style.spacing.button_padding = vec2(12.0, 8.0);
-    style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.3);
+    style.visuals.selection.bg_fill = p.accent.gamma_multiply(0.3);
     ui.set_style(style);
 }
 
 fn select(ui: &mut Ui, id: &str, width: f32, current: &str, options: &[(String, String)]) -> Option<String> {
+    let p = palette();
     let mut picked: Option<String> = None;
     ui.scope(|ui| {
         chip_style(ui);
         egui::ComboBox::from_id_salt(id)
             .width(width)
-            .selected_text(RichText::new(current.to_string()).size(12.0).color(TEXT))
+            .selected_text(RichText::new(current.to_string()).size(fs(12.0)).color(p.text))
             .show_ui(ui, |ui| {
                 for (key, label) in options {
                     if ui.selectable_label(key == current, label).clicked() {
@@ -203,19 +312,21 @@ fn select(ui: &mut Ui, id: &str, width: f32, current: &str, options: &[(String, 
 }
 
 fn plain_chip(ui: &mut Ui, text: &str) -> Response {
+    let p = palette();
     ui.scope(|ui| {
         chip_style(ui);
-        ui.add(egui::Button::new(RichText::new(text).size(12.0).color(TEXT)))
+        ui.add(egui::Button::new(RichText::new(text).size(fs(12.0)).color(p.text)))
     })
     .inner
 }
 
 fn inline_input(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, width: f32, value: &mut String, hint: &str) -> Response {
+    let p = palette();
     let mut style = ui.style().as_ref().clone();
-    style.visuals.extreme_bg_color = BG;
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
-    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x4d, 0x4d, 0x4d));
-    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.7));
+    style.visuals.extreme_bg_color = p.input_bg;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.line);
+    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.hover_border);
+    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.accent.gamma_multiply(0.7));
     style.visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
     style.visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
     style.visuals.widgets.active.corner_radius = CornerRadius::same(8);
@@ -227,8 +338,8 @@ fn inline_input(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, width: 
             [width, 30.0],
             egui::TextEdit::singleline(value)
                 .id_salt(id)
-                .hint_text(RichText::new(hint).size(12.0).color(FAINT))
-                .font(FontId::proportional(12.0))
+                .hint_text(RichText::new(hint).size(fs(12.0)).color(p.faint))
+                .font(FontId::proportional(fs(12.0)))
                 .margin(Margin::symmetric(8, 5)),
         );
         resp = Some(r);
@@ -239,61 +350,44 @@ fn inline_input(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, width: 
 /// A bordered box with a small caption inside, like the proxy fields in the
 /// reference: caption on top, editable value underneath.
 fn labeled_field(ui: &mut Ui, id: &str, width: f32, label: &str, value: &mut String, hint: &str, password: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
+    let p = palette();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), BG);
+        .rect_filled(rect, CornerRadius::same(8), p.input_bg);
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, p.line),
         StrokeKind::Inside,
     );
     ui.painter().text(
         pos2(rect.left() + 12.0, rect.top() + 9.0),
         Align2::LEFT_TOP,
         label,
-        FontId::proportional(10.0),
-        DIM,
+        FontId::proportional(fs(10.0)),
+        p.dim,
     );
     let edit_rect = Rect::from_min_max(
         pos2(rect.left() + 10.0, rect.top() + 22.0),
         pos2(rect.right() - 8.0, rect.bottom() - 3.0),
     );
     let mut style = ui.style().as_ref().clone();
-    style.visuals.extreme_bg_color = BG;
+    style.visuals.extreme_bg_color = p.input_bg;
     style.spacing.button_padding = vec2(0.0, 0.0);
     ui.scope_builder(egui::UiBuilder::new().max_rect(edit_rect), |ui| {
         ui.set_style(style);
         let mut te = egui::TextEdit::singleline(value)
             .id_salt(id)
             .frame(Frame::new())
-            .hint_text(RichText::new(hint).size(12.0).color(FAINT))
-            .font(FontId::proportional(12.5))
+            .hint_text(RichText::new(hint).size(fs(12.0)).color(p.faint))
+            .font(FontId::proportional(fs(12.5)))
             .margin(Margin::ZERO);
         if password {
             te = te.password(true);
         }
-        ui.add_sized(edit_rect.size(), te);
-    });
-    resp
-}
-
-fn button(ui: &mut Ui, width: f32, height: f32, label: &str, fill: Color32, fg: Color32, size: f32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let hover = if resp.hovered() {
-        fill.gamma_multiply(1.18)
-    } else {
-        fill
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), hover);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(size),
-        fg,
-    );
-    resp
+        ui.add_sized(edit_rect.size(), te)
+    })
+    .inner
 }
 
 fn paint_badge(painter: &egui::Painter, rect: Rect, color: Color32, badge: &str) {
@@ -302,7 +396,7 @@ fn paint_badge(painter: &egui::Painter, rect: Rect, color: Color32, badge: &str)
         rect.center(),
         Align2::CENTER_CENTER,
         badge,
-        FontId::proportional(14.0),
+        FontId::proportional(fs(14.0)),
         Color32::WHITE,
     );
 }
@@ -482,15 +576,15 @@ fn paint_logo(painter: &egui::Painter, rect: Rect) {
 // ---------------------------------------------------------------------------
 
 pub(super) fn settings_view(app: &mut PotApp, ui: &mut Ui) {
+    let p = palette();
     let rect = ui.max_rect();
-    let t = app.theme;
-    ui.painter().rect_filled(rect, CornerRadius::same(12), BG);
+    ui.painter().rect_filled(rect, CornerRadius::same(12), p.bg);
 
     let side = Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR_W, rect.bottom()));
     ui.painter().rect_filled(
         side,
         CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 },
-        BG,
+        p.bg,
     );
 
     let services = app.tab == Tab::Services;
@@ -500,7 +594,7 @@ pub(super) fn settings_view(app: &mut PotApp, ui: &mut Ui) {
     ui.painter().rect_filled(
         header,
         CornerRadius { nw: 0, sw: 0, ne: 12, se: 0 },
-        HEADER_BG,
+        p.header_bg,
     );
 
     // Title bar: page name on the left, the window buttons on the right.
@@ -509,8 +603,8 @@ pub(super) fn settings_view(app: &mut PotApp, ui: &mut Ui) {
         pos2(content_x + 20.0, rect.top() + 22.0),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(13.0),
-        Color32::from_rgb(0xa8, 0xa8, 0xa8),
+        FontId::proportional(fs(13.0)),
+        p.title,
     );
     window_buttons(app, ui, rect);
 
@@ -527,6 +621,17 @@ pub(super) fn settings_view(app: &mut PotApp, ui: &mut Ui) {
         pos2(body.left() + 16.0, body.top() - 4.0),
         pos2(body.right() - 16.0, body.bottom() - 12.0),
     );
+    let picker_open = app.neo.font_picker.is_some();
+    let saved_scroll = if picker_open {
+        ui.input(|i| i.smooth_scroll_delta)
+    } else {
+        Vec2::ZERO
+    };
+    if picker_open {
+        // The popup owns the wheel while open; the settings page behind it must
+        // not scroll at the same time.
+        ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+    }
     match app.tab {
         Tab::Services => services_page(app, ui, body),
         Tab::General => general_page(app, ui, content),
@@ -538,6 +643,9 @@ pub(super) fn settings_view(app: &mut PotApp, ui: &mut Ui) {
     }
 
     sidebar(app, ui, rect);
+    if picker_open {
+        ui.input_mut(|i| i.smooth_scroll_delta = saved_scroll);
+    }
 
     if app.shot.path.is_some() && app.neo.modal == Modal::None {
         match std::env::var("POT_SHOT_MODAL").as_deref() {
@@ -557,7 +665,13 @@ pub(super) fn settings_view(app: &mut PotApp, ui: &mut Ui) {
     if app.neo.modal != Modal::None {
         modal(app, ui, rect);
     }
-    let _ = t;
+    if app.neo.font_picker.is_some() {
+        font_picker_overlay(app, ui, rect);
+    }
+    if app.tab != Tab::General {
+        app.neo.font_drag = None;
+        app.neo.font_picker = None;
+    }
 }
 
 fn page_title(tab: Tab) -> &'static str {
@@ -573,6 +687,7 @@ fn page_title(tab: Tab) -> &'static str {
 }
 
 fn window_buttons(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
+    let p = palette();
     let y = rect.top() + 22.0;
     let centers = [rect.right() - 118.0, rect.right() - 68.0, rect.right() - 18.0];
     let ids = ["neo_min", "neo_max", "neo_close"];
@@ -580,25 +695,25 @@ fn window_buttons(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
         let hit = Rect::from_center_size(pos2(*cx, y), vec2(30.0, 26.0));
         let resp = ui.interact(hit, Id::new(id), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(hit, CornerRadius::same(6), Color32::from_rgb(0x32, 0x32, 0x32));
+            ui.painter().rect_filled(hit, CornerRadius::same(6), p.hover);
         }
         let c = pos2(*cx, y);
         match i {
             0 => {
                 ui.painter().line_segment(
                     [c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)],
-                    Stroke::new(1.2, Color32::from_rgb(0xc8, 0xc8, 0xc8)),
+                    Stroke::new(1.2, p.icon),
                 );
             }
             1 => {
                 ui.painter().rect_stroke(
                     Rect::from_center_size(c, Vec2::splat(9.0)),
                     CornerRadius::same(1),
-                    Stroke::new(1.2, Color32::from_rgb(0xc8, 0xc8, 0xc8)),
+                    Stroke::new(1.2, p.icon),
                     StrokeKind::Inside,
                 );
             }
-            _ => paint_close(ui.painter(), hit, Color32::from_rgb(0xc8, 0xc8, 0xc8)),
+            _ => paint_close(ui.painter(), hit, p.icon),
         }
         if resp.clicked() {
             match i {
@@ -629,13 +744,14 @@ fn window_buttons(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
 }
 
 fn service_tabs(app: &mut PotApp, ui: &mut Ui, rect: Rect, content_x: f32) {
+    let p = palette();
     let width = 286.0;
     let height = 36.0;
     let track = Rect::from_center_size(
         pos2((content_x + rect.right()) * 0.5, rect.top() + 65.0),
         vec2(width, height),
     );
-    ui.painter().rect_filled(track, CornerRadius::same(8), TAB_TRACK);
+    ui.painter().rect_filled(track, CornerRadius::same(8), p.tab_track);
     let labels = ["文本翻译", "文字识别", "语音合成"];
     let tab_w = (width - 8.0) / 3.0;
     for (i, label) in labels.iter().enumerate() {
@@ -645,16 +761,16 @@ fn service_tabs(app: &mut PotApp, ui: &mut Ui, rect: Rect, content_x: f32) {
         );
         let resp = ui.interact(r, Id::new(("neo_stab", i)), Sense::click());
         if app.neo.service_tab == i {
-            ui.painter().rect_filled(r, CornerRadius::same(6), TAB_ON);
+            ui.painter().rect_filled(r, CornerRadius::same(6), p.tab_on);
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(0x3e, 0x3e, 0x3e));
+            ui.painter().rect_filled(r, CornerRadius::same(6), p.hover);
         }
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(12.0),
-            if app.neo.service_tab == i { TEXT } else { Color32::from_rgb(0x8a, 0x8a, 0x8a) },
+            FontId::proportional(fs(12.0)),
+            if app.neo.service_tab == i { p.text } else { p.tab_text },
         );
         if resp.clicked() {
             app.neo.service_tab = i;
@@ -663,13 +779,16 @@ fn service_tabs(app: &mut PotApp, ui: &mut Ui, rect: Rect, content_x: f32) {
 }
 
 fn sidebar(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
+    let p = palette();
     let side = Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR_W, rect.bottom()));
-    // Our own mark keeps the reference's 56 px logo slot; the original artwork
-    // is not reused.
-    if rect.height() >= 540.0 {
-        let logo = Rect::from_center_size(pos2(side.center().x, rect.top() + 66.0), Vec2::splat(56.0));
-        paint_logo(ui.painter(), logo);
-    }
+    // Keep the mark visible at every supported zoom, including 125%/150% where
+    // the settings window's logical height drops below 540 px. Use a compact
+    // logo slot instead of hiding the top-left UI.
+    let compact = rect.height() < 540.0;
+    let logo_size = if compact { 40.0 } else { 56.0 };
+    let logo_y = rect.top() + if compact { 48.0 } else { 66.0 };
+    let logo = Rect::from_center_size(pos2(side.center().x, logo_y), Vec2::splat(logo_size));
+    paint_logo(ui.painter(), logo);
 
     let entries: [(Tab, NavIcon, &str); 7] = [
         (Tab::General, NavIcon::Grid, "通用设置"),
@@ -682,7 +801,7 @@ fn sidebar(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
     ];
     // Keep all seven pages reachable when the zoom makes the logical window
     // shorter: at 100% this is the reference's 138/55/50 layout unchanged.
-    let top = if rect.height() < 540.0 { 100.0 } else { 138.0 };
+    let top = if compact { 100.0 } else { 138.0 };
     let step = ((rect.bottom() - 24.0 - top) / 7.0).clamp(34.0, 55.0);
     let row_h = (step - 5.0).max(28.0);
     for (i, (tab, icon, label)) in entries.iter().enumerate() {
@@ -693,23 +812,23 @@ fn sidebar(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
         let resp = ui.interact(r, Id::new(("neo_nav", i)), Sense::click());
         let active = app.tab == *tab;
         if active {
-            ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_rgb(0x35, 0x35, 0x35));
+            ui.painter().rect_filled(r, CornerRadius::same(8), p.nav_active);
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_rgb(0x2d, 0x2d, 0x2d));
+            ui.painter().rect_filled(r, CornerRadius::same(8), p.nav_hover);
         }
         let irect = Rect::from_center_size(pos2(r.left() + 37.0, r.center().y), Vec2::splat(20.0));
         paint_nav_icon(
             ui.painter(),
             irect,
             *icon,
-            if active { Color32::from_rgb(0xdc, 0xdc, 0xdc) } else { Color32::from_rgb(0xb6, 0xb6, 0xb6) },
+            if active { p.nav_icon_active } else { p.nav_icon },
         );
         ui.painter().text(
             pos2(r.left() + 88.0, r.center().y),
             Align2::LEFT_CENTER,
             *label,
-            FontId::proportional(14.0),
-            if active { TEXT } else { Color32::from_rgb(0xd6, 0xd6, 0xd6) },
+            FontId::proportional(fs(14.0)),
+            if active { p.text } else { p.nav_text },
         );
         if resp.clicked() {
             app.tab = *tab;
@@ -748,7 +867,7 @@ fn general_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
         card(ui, |ui| {
             row(ui, "开机自启", 65.0, |ui| {
                 let mut on = autostart_enabled();
-                if toggle(ui, &mut on).clicked() {
+                if toggle(ui, &mut on).changed() {
                     match set_autostart(on) {
                         Ok(()) => app.show_toast(if on { "已开启开机自启" } else { "已关闭开机自启" }),
                         Err(e) => app.show_toast(&e),
@@ -798,25 +917,8 @@ fn general_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                     app.cfg.save();
                 }
             });
-            row(ui, "字体", 65.0, |ui| {
-                let mut families = vec![("default".to_string(), "默认".to_string())];
-                families.extend(font_families().iter().map(|f| (f.clone(), f.clone())));
-                let current = if app.cfg.app_font == "default" { "默认".to_string() } else { app.cfg.app_font.clone() };
-                if let Some(picked) = select(ui, "neo_font", 116.0, &current, &families) {
-                    app.cfg.app_font = picked;
-                    app.cfg.save();
-                }
-            });
-            row(ui, "备用字体", 65.0, |ui| {
-                let mut families = vec![("default".to_string(), "默认".to_string())];
-                families.extend(font_families().iter().map(|f| (f.clone(), f.clone())));
-                let current = if app.cfg.app_fallback_font == "default" { "默认".to_string() } else { app.cfg.app_fallback_font.clone() };
-                if let Some(picked) = select(ui, "neo_fallback_font", 116.0, &current, &families) {
-                    app.cfg.app_fallback_font = picked;
-                    app.cfg.save();
-                }
-            });
-            row(ui, "字体大小", 65.0, |ui| {
+            font_priority_editor(app, ui);
+            row(ui, "软件 GUI 字体大小", 65.0, |ui| {
                 let options: Vec<(String, String)> = [(12, "小 (12px)"), (14, "较小 (14px)"), (16, "标准 (16px)"), (18, "较大 (18px)"), (20, "大 (20px)")]
                     .iter()
                     .map(|(n, l)| (n.to_string(), l.to_string()))
@@ -827,7 +929,37 @@ fn general_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                     app.cfg.save();
                 }
             });
-            row(ui, "字重", 65.0, |ui| {
+            row(ui, "翻译原文区字体大小", 65.0, |ui| {
+                let options: Vec<(String, String)> = [(10, "10px"), (12, "12px"), (14, "14px"), (16, "16px"), (18, "18px"), (20, "20px"), (24, "24px")]
+                    .iter()
+                    .map(|(n, l)| (n.to_string(), l.to_string()))
+                    .collect();
+                let current = options
+                    .iter()
+                    .find(|(k, _)| *k == format!("{}", app.cfg.translate_source_font_size.round() as i32))
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_else(|| format!("{}px", app.cfg.translate_source_font_size.round() as i32));
+                if let Some(picked) = select(ui, "neo_font_size_source", 126.0, &current, &options) {
+                    app.cfg.translate_source_font_size = picked.parse().unwrap_or(16.0);
+                    app.cfg.save();
+                }
+            });
+            row(ui, "翻译译文区字体大小", 65.0, |ui| {
+                let options: Vec<(String, String)> = [(10, "10px"), (12, "12px"), (14, "14px"), (16, "16px"), (18, "18px"), (20, "20px"), (24, "24px")]
+                    .iter()
+                    .map(|(n, l)| (n.to_string(), l.to_string()))
+                    .collect();
+                let current = options
+                    .iter()
+                    .find(|(k, _)| *k == format!("{}", app.cfg.translate_target_font_size.round() as i32))
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_else(|| format!("{}px", app.cfg.translate_target_font_size.round() as i32));
+                if let Some(picked) = select(ui, "neo_font_size_target", 126.0, &current, &options) {
+                    app.cfg.translate_target_font_size = picked.parse().unwrap_or(16.0);
+                    app.cfg.save();
+                }
+            });
+            row(ui, "软件 UI 字重", 65.0, |ui| {
                 let options = [
                     ("regular".to_string(), "常规".to_string()),
                     ("medium".to_string(), "中等".to_string()),
@@ -840,6 +972,38 @@ fn general_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                     .unwrap_or("常规");
                 if let Some(picked) = select(ui, "neo_font_weight", 116.0, current, &options) {
                     app.cfg.app_font_weight = picked;
+                    app.cfg.save();
+                }
+            });
+            row(ui, "翻译原文区字重", 65.0, |ui| {
+                let options = [
+                    ("regular".to_string(), "常规".to_string()),
+                    ("medium".to_string(), "中等".to_string()),
+                    ("bold".to_string(), "加粗".to_string()),
+                ];
+                let current = options
+                    .iter()
+                    .find(|(k, _)| *k == app.cfg.translate_source_font_weight)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("常规");
+                if let Some(picked) = select(ui, "neo_font_weight_source", 116.0, current, &options) {
+                    app.cfg.translate_source_font_weight = picked;
+                    app.cfg.save();
+                }
+            });
+            row(ui, "翻译译文区字重", 65.0, |ui| {
+                let options = [
+                    ("regular".to_string(), "常规".to_string()),
+                    ("medium".to_string(), "中等".to_string()),
+                    ("bold".to_string(), "加粗".to_string()),
+                ];
+                let current = options
+                    .iter()
+                    .find(|(k, _)| *k == app.cfg.translate_target_font_weight)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("常规");
+                if let Some(picked) = select(ui, "neo_font_weight_target", 116.0, current, &options) {
+                    app.cfg.translate_target_font_weight = picked;
                     app.cfg.save();
                 }
             });
@@ -868,7 +1032,11 @@ fn general_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
             });
             row(ui, "日志级别", 65.0, |ui| {
                 let options = [("debug".to_string(), "debug".to_string()), ("info".to_string(), "info".to_string()), ("warn".to_string(), "warn".to_string()), ("error".to_string(), "error".to_string())];
-                if select(ui, "neo_log", 92.0, "debug", &options).is_some() {}
+                let current = app.cfg.log_level.clone();
+                if let Some(picked) = select(ui, "neo_log", 92.0, &current, &options) {
+                    app.cfg.log_level = picked;
+                    app.cfg.save();
+                }
             });
         });
         ui.add_space(20.0);
@@ -882,27 +1050,600 @@ fn general_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
             });
             let w = ui.available_width();
             let half = (w - 44.0) / 2.0 - 14.0;
+            let mut proxy_changed = false;
             ui.horizontal(|ui| {
                 ui.add_space(14.0);
                 ui.vertical(|ui| {
-                    labeled_field(ui, "neo_proxy_host", half, "主机 *", &mut app.cfg.proxy_host, "127.0.0.1", false);
+                    proxy_changed |= labeled_field(ui, "neo_proxy_host", half, "主机 *", &mut app.cfg.proxy_host, "127.0.0.1", false).changed();
                     ui.add_space(10.0);
-                    labeled_field(ui, "neo_proxy_user", half, "用户名", &mut app.cfg.proxy_username, "", false);
+                    proxy_changed |= labeled_field(ui, "neo_proxy_user", half, "用户名", &mut app.cfg.proxy_username, "", false).changed();
                 });
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
-                    let resp = labeled_field(ui, "neo_proxy_port", half, "端口 *", &mut app.cfg.proxy_port, "", false);
-                    if resp.clicked() {}
+                    proxy_changed |= labeled_field(ui, "neo_proxy_port", half, "端口 *", &mut app.cfg.proxy_port, "", false).changed();
                     ui.add_space(10.0);
-                    labeled_field(ui, "neo_proxy_pass", half, "密码", &mut app.cfg.proxy_password, "", true);
+                    proxy_changed |= labeled_field(ui, "neo_proxy_pass", half, "密码", &mut app.cfg.proxy_password, "", true).changed();
                 });
             });
+            if proxy_changed {
+                app.cfg.save();
+            }
             ui.add_space(12.0);
         });
     });
 }
 
+fn current_font_list(app: &PotApp, target: usize) -> Vec<String> {
+    match target {
+        1 => app
+            .cfg
+            .translate_source_fonts
+            .clone()
+            .unwrap_or_else(|| app.cfg.app_fonts.clone()),
+        2 => app
+            .cfg
+            .translate_target_fonts
+            .clone()
+            .unwrap_or_else(|| app.cfg.app_fonts.clone()),
+        _ => app.cfg.app_fonts.clone(),
+    }
+}
+
+fn edit_font_list(app: &mut PotApp, target: usize, edit: impl FnOnce(&mut Vec<String>)) {
+    match target {
+        1 => {
+            if app.cfg.translate_source_fonts.is_none() {
+                let inherited = app.cfg.app_fonts.clone();
+                app.cfg.translate_source_fonts = Some(inherited);
+            }
+            if let Some(list) = app.cfg.translate_source_fonts.as_mut() {
+                edit(list);
+            }
+        }
+        2 => {
+            if app.cfg.translate_target_fonts.is_none() {
+                let inherited = app.cfg.app_fonts.clone();
+                app.cfg.translate_target_fonts = Some(inherited);
+            }
+            if let Some(list) = app.cfg.translate_target_fonts.as_mut() {
+                edit(list);
+            }
+        }
+        _ => edit(&mut app.cfg.app_fonts),
+    }
+    app.cfg.save();
+}
+
+fn font_priority_editor(app: &mut PotApp, ui: &mut Ui) {
+    let p = palette();
+    let mut share = app.cfg.translate_share_ui_fonts;
+    row(ui, "UI 与翻译文本使用相同字体", 48.0, |ui| {
+        let _ = ui.checkbox(&mut share, "");
+    });
+    if share != app.cfg.translate_share_ui_fonts {
+        app.cfg.translate_share_ui_fonts = share;
+        if !share {
+            if app.cfg.translate_source_fonts.is_none() {
+                app.cfg.translate_source_fonts = Some(app.cfg.app_fonts.clone());
+            }
+            if app.cfg.translate_target_fonts.is_none() {
+                app.cfg.translate_target_fonts = Some(app.cfg.app_fonts.clone());
+            }
+        }
+        app.cfg.save();
+    }
+    let share = app.cfg.translate_share_ui_fonts;
+    if !share {
+        let labels = ["软件 UI", "翻译原文", "翻译译文"];
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            for (index, label) in labels.iter().enumerate() {
+                if ui
+                    .selectable_label(
+                        app.neo.font_list_target == index,
+                        RichText::new(*label).size(fs(12.0)).color(p.text),
+                    )
+                    .clicked()
+                {
+                    app.neo.font_list_target = index;
+                }
+            }
+        });
+    }
+    let target = if share {
+        0
+    } else {
+        app.neo.font_list_target.min(2)
+    };
+    row(ui, "字体优先级", 38.0, |ui| {
+        ui.label(
+            RichText::new("长按字体左键提起，松开左键放下；上方优先")
+                .size(fs(11.0))
+                .color(p.dim),
+        );
+    });
+
+    let current_fonts = current_font_list(app, target);
+    let disabled = app.cfg.disabled_base_fonts.clone();
+    let dev_mode = app.cfg.dev_mode;
+    let base_entries = base_font_entries();
+    let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+    let primary_down = ui.input(|i| i.pointer.primary_down());
+    let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
+    let now = std::time::Instant::now();
+    let long_press = std::time::Duration::from_millis(260);
+    let mut drag = app
+        .neo
+        .font_drag
+        .filter(|d| d.target == target && d.from < current_fonts.len());
+    if let Some(d) = drag.as_mut() {
+        if !d.active && d.started.elapsed() >= long_press {
+            d.active = true;
+        }
+    }
+    let dragging_from = drag.filter(|d| d.active).map(|d| d.from);
+    let mut start_drag: Option<usize> = None;
+    let mut remove_font: Option<usize> = None;
+    let mut add_clicked = false;
+    let mut remove_builtin: Option<&'static str> = None;
+    let mut restore_builtin: Option<&'static str> = None;
+
+    let row_h = (fs(12.5) * 1.75).clamp(30.0, 40.0);
+    let empty_hint = current_fonts.is_empty();
+    let total_rows =
+        current_fonts.len() + usize::from(empty_hint) + 1 + base_entries.len();
+    let content_h = total_rows as f32 * row_h + 4.0;
+    let view_h = ui
+        .ctx()
+        .input(|i| i.viewport().inner_rect.map(|rect| rect.height()).unwrap_or(600.0));
+    let max_h = (view_h * 0.46).max(150.0);
+    let displayed_fonts = current_fonts.len() + base_entries.len();
+    // Up to 10 fonts: always show the full priority list without an inner scrollbar;
+    // the settings page itself can still scroll when needed. Longer lists get a
+    // bounded inner scroll area with its own independent wheel handling.
+    let list_height = if displayed_fonts <= 10 {
+        content_h
+    } else {
+        content_h.min(max_h)
+    };
+    let list_top = ui.cursor().min;
+    let list_rect = Rect::from_min_size(list_top, vec2(ui.available_width(), list_height));
+    let pointer_over_list = pointer_pos
+        .map(|pos| list_rect.contains(pos))
+        .unwrap_or(false);
+    let mut row_rects: Vec<Rect> = Vec::with_capacity(current_fonts.len());
+
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), list_height),
+        Layout::top_down(Align::Min),
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("neo_font_priority_list")
+                .max_height(list_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if empty_hint {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+                ui.painter().text(
+                    rect.left_center() + vec2(14.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    "未添加自定义字体；下方为自动识别的内置基础字体",
+                    FontId::proportional(fs(11.0)),
+                    p.faint,
+                );
+            }
+            for (i, family) in current_fonts.iter().enumerate() {
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                row_rects.push(rect);
+                let is_dragging = dragging_from == Some(i);
+                if is_dragging {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(6), p.hover_strong);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover);
+                }
+                ui.painter().text(
+                    rect.left_center() + vec2(14.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    format!("{}. {family}", i + 1),
+                    FontId::proportional(fs(12.5)),
+                    p.text,
+                );
+                let del_rect = Rect::from_center_size(
+                    pos2(rect.right() - 36.0, rect.center().y),
+                    vec2(54.0, (row_h - 8.0).max(22.0)),
+                );
+                let del = ui.interact(
+                    del_rect,
+                    Id::unique(("neo_font_del", target, i)),
+                    Sense::click(),
+                );
+                if del.hovered() {
+                    ui.painter()
+                        .rect_filled(del_rect, CornerRadius::same(5), p.hover_strong);
+                }
+                ui.painter().text(
+                    del_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "删除",
+                    FontId::proportional(fs(11.0)),
+                    p.danger,
+                );
+                if del.clicked() {
+                    remove_font = Some(i);
+                }
+                if resp.hovered()
+                    && primary_pressed
+                    && drag.is_none()
+                    && !del.hovered()
+                    && pointer_pos.map(|pos| rect.contains(pos)).unwrap_or(false)
+                {
+                    start_drag = Some(i);
+                }
+            }
+
+            let (header_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+            ui.painter().text(
+                header_rect.left_center() + vec2(14.0, 0.0),
+                Align2::LEFT_CENTER,
+                "内置基础字体（自动识别本机；开发模式可移除）",
+                FontId::proportional(fs(11.0)),
+                p.dim,
+            );
+            for (role, label, family) in &base_entries {
+                let is_disabled = disabled.iter().any(|item| item == role);
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+                ui.painter().text(
+                    rect.left_center() + vec2(14.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    if is_disabled {
+                        format!("内置·{label}：{family}（已移除）")
+                    } else {
+                        format!("内置·{label}：{family}")
+                    },
+                    FontId::proportional(fs(12.0)),
+                    if is_disabled { p.faint } else { p.text },
+                );
+                if dev_mode {
+                    let btn_text = if is_disabled { "恢复" } else { "删除" };
+                    let btn_rect = Rect::from_center_size(
+                        pos2(rect.right() - 36.0, rect.center().y),
+                        vec2(54.0, (row_h - 8.0).max(22.0)),
+                    );
+                    let btn = ui.interact(
+                        btn_rect,
+                        Id::unique(("neo_font_builtin", *role)),
+                        Sense::click(),
+                    );
+                    if btn.hovered() {
+                        ui.painter()
+                            .rect_filled(btn_rect, CornerRadius::same(5), p.hover_strong);
+                    }
+                    ui.painter().text(
+                        btn_rect.center(),
+                        Align2::CENTER_CENTER,
+                        btn_text,
+                        FontId::proportional(fs(11.0)),
+                        if is_disabled { p.accent } else { p.danger },
+                    );
+                    if btn.clicked() {
+                        if is_disabled {
+                            restore_builtin = Some(*role);
+                        } else {
+                            remove_builtin = Some(*role);
+                        }
+                    }
+                } else if !is_disabled {
+                    ui.painter().text(
+                        rect.right_center() + vec2(-36.0, 0.0),
+                        Align2::RIGHT_CENTER,
+                        "锁定",
+                        FontId::proportional(fs(10.5)),
+                        p.faint,
+                    );
+                }
+            }
+
+            if let (Some(d), Some(pos)) = (drag.filter(|d| d.active), pointer_pos) {
+                if !row_rects.is_empty() && d.target == target {
+                    let drop_raw = row_rects
+                        .iter()
+                        .filter(|rect| rect.center().y < pos.y)
+                        .count();
+                    let y = if drop_raw == 0 {
+                        row_rects[0].top()
+                    } else if drop_raw >= row_rects.len() {
+                        row_rects[row_rects.len() - 1].bottom()
+                    } else {
+                        row_rects[drop_raw].top()
+                    };
+                    let left = row_rects[0].left() + 8.0;
+                    let right = row_rects[0].right() - 60.0;
+                    ui.painter().line_segment(
+                        [pos2(left, y), pos2(right, y)],
+                        Stroke::new(2.0, p.accent),
+                    );
+                }
+            }
+                });
+        },
+    );
+
+    if pointer_over_list && content_h > list_height + 0.5 {
+        // Only consume the wheel when this list actually has its own scrollable
+        // overflow. Short lists (<=10 fonts) let the settings page scroll normally.
+        ui.input_mut(|input| {
+            input.smooth_scroll_delta = Vec2::ZERO;
+        });
+    }
+
+    if let Some(index) = start_drag {
+        drag = Some(FontDrag {
+            target,
+            from: index,
+            started: now,
+            active: false,
+        });
+    }
+    if let Some(mut d) = drag {
+        if !d.active && d.started.elapsed() >= long_press {
+            d.active = true;
+        }
+        if primary_down {
+            app.neo.font_drag = Some(d);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+        } else {
+            if d.active {
+                if let Some(pos) = pointer_pos {
+                    if !row_rects.is_empty() && d.from < current_fonts.len() {
+                        let raw = row_rects
+                            .iter()
+                            .filter(|rect| rect.center().y < pos.y)
+                            .count();
+                        let from = d.from;
+                        let adjusted = if raw > from { raw - 1 } else { raw };
+                        let adjusted = adjusted.min(current_fonts.len().saturating_sub(1));
+                        if adjusted != from {
+                            edit_font_list(app, target, |list| {
+                                if from < list.len() && adjusted < list.len() {
+                                    let item = list.remove(from);
+                                    list.insert(adjusted, item);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            app.neo.font_drag = None;
+        }
+    } else {
+        app.neo.font_drag = None;
+    }
+
+    if let Some(d) = app.neo.font_drag.filter(|d| d.active) {
+        if let (Some(pos), Some(family)) = (pointer_pos, current_fonts.get(d.from)) {
+            let galley = ui.painter().layout_no_wrap(
+                family.clone(),
+                FontId::proportional(fs(12.5)),
+                p.text,
+            );
+            let rect = Rect::from_min_size(
+                pos + vec2(16.0, -16.0),
+                galley.size() + vec2(18.0, 12.0),
+            );
+            let layer = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                Id::unique("neo_font_drag_layer"),
+            ));
+            layer.rect_filled(rect, CornerRadius::same(8), p.card);
+            layer.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0, p.accent),
+                StrokeKind::Inside,
+            );
+            layer.galley(rect.min + vec2(9.0, 6.0), galley, p.text);
+        }
+        ui.ctx().request_repaint();
+    }
+
+    row(ui, "添加字体", 46.0, |ui| {
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new("搜索并添加字体…")
+                        .size(fs(12.0))
+                        .color(p.text),
+                )
+                .fill(p.btn),
+            )
+            .clicked()
+        {
+            add_clicked = true;
+        }
+    });
+    if add_clicked {
+        app.neo.font_picker = Some((target, String::new()));
+        app.neo.font_picker_focus = true;
+    }
+    if let Some(index) = remove_font {
+        if index < current_fonts.len() {
+            edit_font_list(app, target, |list| {
+                list.remove(index);
+            });
+        }
+    }
+    if let Some(role) = remove_builtin {
+        if app.cfg.dev_mode && !app.cfg.disabled_base_fonts.iter().any(|item| item == role) {
+            app.cfg.disabled_base_fonts.push(role.to_string());
+            app.cfg.save();
+        }
+    }
+    if let Some(role) = restore_builtin {
+        if app.cfg.dev_mode {
+            app.cfg.disabled_base_fonts.retain(|item| item != role);
+            app.cfg.save();
+        }
+    }
+}
+
+fn font_picker_overlay(app: &mut PotApp, ui: &mut Ui, screen: Rect) {
+    let Some((target, mut query)) = app.neo.font_picker.clone() else {
+        return;
+    };
+    let p = palette();
+    let panel_size = vec2(
+        (screen.width() - 16.0).min(460.0),
+        (screen.height() - 16.0).min(420.0),
+    );
+    let panel = Rect::from_center_size(screen.center(), panel_size);
+    let ctx = ui.ctx().clone();
+    let current_fonts = current_font_list(app, target);
+    let q = query.trim().to_lowercase();
+    let matches: Vec<String> = font_families()
+        .iter()
+        .filter(|family| {
+            !current_fonts.contains(family)
+                && (q.is_empty() || family.to_lowercase().contains(&q))
+        })
+        .cloned()
+        .collect();
+    let mut focus = app.neo.font_picker_focus;
+    let mut chosen: Option<String> = None;
+    let mut close = false;
+    egui::Area::new(Id::unique("neo_font_picker"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(&ctx, |ui| {
+            ui.painter()
+                .rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(120));
+            let _ = ui.interact(screen, Id::unique("neo_font_picker_dim"), Sense::click());
+            ui.painter()
+                .rect_filled(panel, CornerRadius::same(12), p.card);
+            ui.painter().text(
+                pos2(panel.left() + 22.0, panel.top() + 27.0),
+                Align2::LEFT_CENTER,
+                "添加字体",
+                FontId::proportional(fs(16.0)),
+                p.text,
+            );
+            let close_rect = Rect::from_center_size(
+                pos2(panel.right() - 24.0, panel.top() + 26.0),
+                Vec2::splat(22.0),
+            );
+            let cr = ui.interact(close_rect, Id::unique("neo_font_picker_close"), Sense::click());
+            paint_close(ui.painter(), close_rect, p.dim);
+            if cr.clicked() {
+                close = true;
+            }
+
+            let search_rect = Rect::from_min_size(
+                pos2(panel.left() + 20.0, panel.top() + 50.0),
+                vec2(panel.width() - 40.0, 34.0),
+            );
+            let mut search_style = ui.style().as_ref().clone();
+            search_style.visuals.extreme_bg_color = p.input_bg;
+            search_style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.line);
+            search_style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.hover_border);
+            search_style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
+            let search_resp = ui
+                .scope_builder(
+                    egui::UiBuilder::new().max_rect(search_rect),
+                    |ui| {
+                        ui.set_style(search_style);
+                        ui.add_sized(
+                            search_rect.size(),
+                            egui::TextEdit::singleline(&mut query)
+                                .id_salt("neo_font_search")
+                                .hint_text(
+                                    RichText::new("输入字体名搜索，输入即筛选")
+                                        .size(fs(12.0))
+                                        .color(p.faint),
+                                )
+                                .font(FontId::proportional(fs(13.0)))
+                                .margin(Margin::symmetric(10, 8)),
+                        )
+                    },
+                )
+                .inner;
+            if focus {
+                search_resp.request_focus();
+                focus = false;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+
+            let list_rect = Rect::from_min_max(
+                pos2(panel.left() + 20.0, panel.top() + 94.0),
+                pos2(panel.right() - 20.0, panel.bottom() - 18.0),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(list_rect),
+                |ui| {
+                    ui.set_width(list_rect.width());
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if matches.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("没有匹配的字体").size(fs(12.0)).color(p.faint),
+                        );
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("neo_font_search_results")
+                            .auto_shrink([false, false])
+                            .show_rows(ui, 28.0, matches.len(), |ui, range| {
+                                for index in range {
+                                    let family = &matches[index];
+                                    let width = ui.available_width();
+                                    let (rect, resp) =
+                                        ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
+                                    if resp.hovered() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            CornerRadius::same(6),
+                                            p.hover,
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        rect.left_center() + vec2(8.0, 0.0),
+                                        Align2::LEFT_CENTER,
+                                        family,
+                                        FontId::proportional(fs(12.5)),
+                                        p.text,
+                                    );
+                                    if resp.clicked() {
+                                        chosen = Some(family.clone());
+                                    }
+                                }
+                            });
+                    }
+                },
+            );
+        });
+    app.neo.font_picker_focus = focus;
+    if let Some(family) = chosen {
+        edit_font_list(app, target, |list| {
+            if !list.contains(&family) {
+                list.push(family.clone());
+            }
+        });
+        app.neo.font_picker = None;
+    } else if close {
+        app.neo.font_picker = None;
+    } else if let Some((_, saved_query)) = app.neo.font_picker.as_mut() {
+        *saved_query = query;
+    }
+}
+
 fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
+    let p = palette();
     let languages: Vec<(String, String)> =
         LANGUAGES.iter().map(|l| (l.code.to_string(), lang::lang_name(l.code, true))).collect();
     page_scroll(ui, content, |ui| {
@@ -974,16 +1715,16 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                         ui.add_space(14.0);
                         ui.label(
                             RichText::new(format!("环境：{}", report.environment_line()))
-                                .size(11.5)
-                                .color(DIM),
+                                .size(fs(11.5))
+                                .color(p.dim),
                         );
                     });
                     ui.horizontal(|ui| {
                         ui.add_space(14.0);
                         ui.label(
                             RichText::new(format!("主选区：{}", report.primary_summary()))
-                                .size(11.5)
-                                .color(DIM),
+                                .size(fs(11.5))
+                                .color(p.dim),
                         );
                     });
                     if report.chosen.is_empty() {
@@ -991,8 +1732,8 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                             ui.add_space(14.0);
                             ui.label(
                                 RichText::new(format!("结果：{method}"))
-                                    .size(11.5)
-                                    .color(Color32::from_rgb(0xe0, 0x7c, 0x8a)),
+                                    .size(fs(11.5))
+                                    .color(p.danger),
                             );
                         });
                         ui.add_space(2.0);
@@ -1000,8 +1741,8 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                             ui.add_space(14.0);
                             ui.label(
                                 RichText::new(report.failure_hint())
-                                    .size(11.0)
-                                    .color(FAINT),
+                                    .size(fs(11.0))
+                                    .color(p.faint),
                             );
                         });
                     } else {
@@ -1013,13 +1754,13 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                                     "结果：{method}，{} 字",
                                     report.chosen.chars().count()
                                 ))
-                                .size(11.5)
-                                .color(ACCENT),
+                                .size(fs(11.5))
+                                .color(p.accent),
                             );
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(14.0);
-                            ui.label(RichText::new(preview).size(11.5).color(TEXT));
+                            ui.label(RichText::new(preview).size(fs(11.5)).color(p.text));
                         });
                     }
                 }
@@ -1030,8 +1771,8 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                             RichText::new(
                                 "先在别的程序里选中文字，再点“读取当前选区”。Linux 原版只读主选区（PRIMARY）；读不到时本版会再模拟一次 Ctrl+C。",
                             )
-                            .size(11.0)
-                            .color(FAINT),
+                            .size(fs(11.0))
+                            .color(p.faint),
                         );
                     });
                 }
@@ -1052,28 +1793,28 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                 ("隐藏原文区", app.cfg.hide_source),
                 ("隐藏语言区", app.cfg.hide_language),
             ];
-            for (label, mut value) in toggles {
+            let mut changed = false;
+            for (label, value) in toggles {
                 let mut next = value;
                 row(ui, label, 58.0, |ui| {
-                    if toggle(ui, &mut next).clicked() {
-                        value = next;
+                    if toggle(ui, &mut next).changed() {
+                        changed = true;
                     }
                 });
-                if value != next {
-                    // saved below by matching the label
-                }
-                match label {
-                    "禁用历史记录" => app.cfg.history_disable = next,
-                    "增量翻译" => app.cfg.incremental_translate = next,
-                    "动态翻译" => app.cfg.dynamic_translate = next,
-                    "删除换行" => app.cfg.translate_delete_newline = next,
-                    "记住目标语言" => app.cfg.translate_remember_language = next,
-                    "记住窗口大小" => app.cfg.translate_remember_window_size = next,
-                    "失去焦点时隐藏" => app.cfg.translate_close_on_blur = next,
-                    "窗口置顶" => app.cfg.translate_always_on_top = next,
-                    "隐藏原文区" => app.cfg.hide_source = next,
-                    "隐藏语言区" => app.cfg.hide_language = next,
-                    _ => {}
+                if next != value {
+                    match label {
+                        "禁用历史记录" => app.cfg.history_disable = next,
+                        "增量翻译" => app.cfg.incremental_translate = next,
+                        "动态翻译" => app.cfg.dynamic_translate = next,
+                        "删除换行" => app.cfg.translate_delete_newline = next,
+                        "记住目标语言" => app.cfg.translate_remember_language = next,
+                        "记住窗口大小" => app.cfg.translate_remember_window_size = next,
+                        "失去焦点时隐藏" => app.cfg.translate_close_on_blur = next,
+                        "窗口置顶" => app.cfg.translate_always_on_top = next,
+                        "隐藏原文区" => app.cfg.hide_source = next,
+                        "隐藏语言区" => app.cfg.hide_language = next,
+                        _ => {}
+                    }
                 }
             }
             row(ui, "原文区占比", 58.0, |ui| {
@@ -1085,9 +1826,12 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                 );
                 if resp.changed() {
                     app.cfg.translate_source_ratio = ratio;
+                    changed = true;
                 }
             });
-            app.cfg.save();
+            if changed {
+                app.cfg.save();
+            }
         });
         ui.add_space(20.0);
         card(ui, |ui| {
@@ -1100,21 +1844,22 @@ fn translate_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                 }
             });
             row(ui, "翻译窗口大小", 66.0, |ui| {
-                ui.label(RichText::new(format!("{} x {}", app.cfg.translate_window_width as i32, app.cfg.translate_window_height as i32)).size(12.0).color(DIM));
+                ui.label(RichText::new(format!("{} x {}", app.cfg.translate_window_width as i32, app.cfg.translate_window_height as i32)).size(fs(12.0)).color(p.dim));
             });
             row(ui, "长按Mod右键移动", 66.0, |ui| {
-                ui.label(RichText::new("由系统窗口管理器处理").size(12.0).color(DIM));
+                ui.label(RichText::new("由系统窗口管理器处理").size(fs(12.0)).color(p.dim));
             });
             ui.label(
                 RichText::new("移动与缩放交给窗口管理器，和原作一致：niri 用 Mod + 左键拖动移动、Mod + 右键拖动缩放。")
-                    .size(11.0)
-                    .color(FAINT),
+                    .size(fs(11.0))
+                    .color(p.faint),
             );
         });
     });
 }
 
 fn recognize_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
+    let p = palette();
     page_scroll(ui, content, |ui| {
         card(ui, |ui| {
             row(ui, "识别语言", 66.0, |ui| {
@@ -1151,16 +1896,17 @@ fn recognize_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
         card(ui, |ui| {
             row(ui, "识别服务", 66.0, |ui| {
                 let names: Vec<String> = app.cfg.recognize_service_list.iter().map(|k| engine::service_style(k).0).collect();
-                ui.label(RichText::new(if names.is_empty() { "未配置".to_string() } else { names.join("、") }).size(12.5).color(DIM));
+                ui.label(RichText::new(if names.is_empty() { "未配置".to_string() } else { names.join("、") }).size(fs(12.5)).color(p.dim));
             });
             row(ui, "截图方式", 66.0, |ui| {
-                ui.label(RichText::new("系统截图（grim / slurp）").size(12.5).color(DIM));
+                ui.label(RichText::new("系统截图（grim / slurp）").size(fs(12.5)).color(p.dim));
             });
         });
     });
 }
 
 fn hotkey_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
+    let p = palette();
     page_scroll(ui, content, |ui| {
         card(ui, |ui| {
             let labels = ["划词翻译", "输入翻译", "文字识别", "截图翻译"];
@@ -1196,7 +1942,7 @@ fn hotkey_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                 ("截图翻译", "/ocr_translate"),
             ] {
                 row(ui, title, 60.0, |ui| {
-                    ui.label(RichText::new(format!("{base}{route}")).size(12.0).color(DIM));
+                    ui.label(RichText::new(format!("{base}{route}")).size(fs(12.0)).color(p.dim));
                 });
             }
             ui.add_space(8.0);
@@ -1320,6 +2066,7 @@ fn open_edit(app: &mut PotApp, key: &str, display: &str) {
 }
 
 fn services_page(app: &mut PotApp, ui: &mut Ui, body: Rect) {
+    let p = palette();
     let inner = Rect::from_min_max(
         pos2(body.left() + 20.0, body.top() + 5.0),
         pos2(body.right() - 8.0, body.bottom() - 37.0),
@@ -1342,7 +2089,7 @@ fn services_page(app: &mut PotApp, ui: &mut Ui, body: Rect) {
                         ui.add_space(8.0);
                     }
                     Frame::new()
-                        .fill(CARD)
+                        .fill(p.card)
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(14, 5))
                         .show(ui, |ui| {
@@ -1354,7 +2101,7 @@ fn services_page(app: &mut PotApp, ui: &mut Ui, body: Rect) {
                 }
                 if items.is_empty() {
                     ui.add_space(10.0);
-                    ui.label(RichText::new("还没有服务，点击下方按钮添加。").size(12.5).color(DIM));
+                    ui.label(RichText::new("还没有服务，点击下方按钮添加。").size(fs(12.5)).color(p.dim));
                     ui.add_space(10.0);
                 }
             });
@@ -1393,20 +2140,22 @@ enum Action {
 }
 
 fn paint_bar_button(ui: &mut Ui, rect: Rect, label: &str) -> bool {
+    let p = palette();
     let resp = ui.interact(rect, Id::new(("neo_bar_btn", label)), Sense::click());
-    let fill = if resp.hovered() { Color32::from_rgb(0x42, 0x42, 0x42) } else { BTN };
+    let fill = if resp.hovered() { p.hover_strong } else { p.btn };
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(12.0),
-        Color32::from_rgb(0xac, 0xac, 0xac),
+        FontId::proportional(fs(12.0)),
+        p.button_text,
     );
     resp.clicked()
 }
 
 fn service_row(app: &mut PotApp, ui: &mut Ui, item: &ServiceItem, index: usize) -> Option<(Action, String)> {
+    let p = palette();
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 68.0), Sense::hover());
     let icon = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 15.0), Vec2::splat(30.0));
@@ -1415,8 +2164,8 @@ fn service_row(app: &mut PotApp, ui: &mut Ui, item: &ServiceItem, index: usize) 
         pos2(icon.right() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         &item.name,
-        FontId::proportional(14.5),
-        if item.enabled { Color32::WHITE } else { DIM },
+        FontId::proportional(fs(14.5)),
+        if item.enabled { p.text } else { p.dim },
     );
 
     let tog_rect = Rect::from_center_size(pos2(rect.right() - 124.0, rect.center().y), vec2(44.0, 24.0));
@@ -1425,7 +2174,7 @@ fn service_row(app: &mut PotApp, ui: &mut Ui, item: &ServiceItem, index: usize) 
 
     let mut enabled = item.enabled;
     let tr = ui.interact(tog_rect, Id::new(("neo_tog", index, &item.key)), Sense::click());
-    let track = if enabled { ACCENT } else { Color32::from_rgb(0x3a, 0x3a, 0x3a) };
+    let track = if enabled { p.accent } else { p.toggle_off };
     ui.painter().rect_filled(tog_rect, CornerRadius::same(12), track);
     ui.painter().circle_filled(
         pos2(if enabled { tog_rect.right() - 12.0 } else { tog_rect.left() + 12.0 }, tog_rect.center().y),
@@ -1433,9 +2182,9 @@ fn service_row(app: &mut PotApp, ui: &mut Ui, item: &ServiceItem, index: usize) 
         Color32::WHITE,
     );
     let er = ui.interact(edit_rect, Id::new(("neo_edit", index, &item.key)), Sense::click());
-    paint_pencil(ui.painter(), edit_rect, Color32::from_rgb(0xc4, 0xc4, 0xc4));
+    paint_pencil(ui.painter(), edit_rect, p.icon);
     let dr = ui.interact(del_rect, Id::new(("neo_del", index, &item.key)), Sense::click());
-    paint_trash(ui.painter(), del_rect, DANGER);
+    paint_trash(ui.painter(), del_rect, p.danger);
 
     if tr.clicked() {
         enabled = !enabled;
@@ -1517,6 +2266,7 @@ fn add_service(app: &mut PotApp, key: &str) {
 // ---------------------------------------------------------------------------
 
 fn plugins_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
+    let p = palette();
     page_scroll(ui, content, |ui| {
         card(ui, |ui| {
             row(ui, "插件目录", 62.0, |ui| {
@@ -1527,7 +2277,7 @@ fn plugins_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
             let plugins = crate::plugin::installed();
             if plugins.is_empty() {
                 ui.add_space(8.0);
-                ui.label(RichText::new("还没有安装插件。把 .potext 文件放入插件目录即可。").size(12.5).color(DIM));
+                ui.label(RichText::new("还没有安装插件。把 .potext 文件放入插件目录即可。").size(fs(12.5)).color(p.dim));
                 ui.add_space(12.0);
             } else {
                 let list: Vec<(String, String, String, usize)> = plugins
@@ -1541,16 +2291,16 @@ fn plugins_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
                         |ui| {
                             ui.add_space(14.0);
                             ui.vertical(|ui| {
-                                ui.label(RichText::new(title).size(13.5).color(TEXT));
+                                ui.label(RichText::new(title).size(fs(13.5)).color(p.text));
                                 ui.label(
                                     RichText::new(format!("{kind} · {name} · {langs} 种语言"))
-                                        .size(11.0)
-                                        .color(DIM),
+                                        .size(fs(11.0))
+                                        .color(p.dim),
                                 );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.add_space(12.0);
-                                if ui.add(egui::Button::new(RichText::new("移除").size(12.0).color(DANGER))).clicked() {
+                                if ui.add(egui::Button::new(RichText::new("移除").size(fs(12.0)).color(p.danger))).clicked() {
                                     if let Some(p) = crate::plugin::installed().iter().find(|p| p.name == name) {
                                         if let Err(e) = crate::plugin::remove(&p.info.plugin_type, &p.name) {
                                             app.show_toast(&e);
@@ -1567,6 +2317,7 @@ fn plugins_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
 }
 
 fn about_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
+    let p = palette();
     let center_x = content.center().x;
     let top = content.top() + 61.0;
     paint_logo(
@@ -1578,20 +2329,20 @@ fn about_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
         pos2(center_x, top + 116.0),
         Align2::CENTER_CENTER,
         crate::config::APP_NAME,
-        FontId::proportional(24.0),
-        TEXT,
+        FontId::proportional(fs(24.0)),
+        p.text,
     );
     ui.painter().text(
         pos2(center_x, top + 144.0),
         Align2::CENTER_CENTER,
         APP_VERSION,
-        FontId::proportional(14.0),
-        DIM,
+        FontId::proportional(fs(14.0)),
+        p.dim,
     );
     let line_y = top + 161.0;
     ui.painter().line_segment(
         [pos2(center_x - 230.0, line_y), pos2(center_x + 230.0, line_y)],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, p.line),
     );
 
     // Only the two local actions the person asked for: no homepage, GitHub,
@@ -1601,7 +2352,7 @@ fn about_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
     let line2 = line_y + 49.0;
     ui.painter().line_segment(
         [pos2(center_x - 230.0, line2), pos2(center_x + 230.0, line2)],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, p.line),
     );
 
     let intro = "pot-rust 是使用 Rust 重写的跨平台翻译与文字识别工具，支持 Windows 与 Linux。\
@@ -1614,7 +2365,7 @@ fn about_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
         )),
         |ui| {
             ui.add(
-                egui::Label::new(RichText::new(intro).size(13.0).color(DIM))
+                egui::Label::new(RichText::new(intro).size(fs(13.0)).color(p.dim))
                     .wrap()
                     .halign(egui::Align::Center),
             );
@@ -1623,6 +2374,7 @@ fn about_page(app: &mut PotApp, ui: &mut Ui, content: Rect) {
 }
 
 fn link_row(app: &mut PotApp, ui: &mut Ui, center_x: f32, y: f32, labels: &[&str]) {
+    let p = palette();
     let count = labels.len();
     let slot = 140.0;
     let start = center_x - slot * count as f32 * 0.5;
@@ -1633,8 +2385,8 @@ fn link_row(app: &mut PotApp, ui: &mut Ui, center_x: f32, y: f32, labels: &[&str
             r.center(),
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(12.5),
-            if resp.hovered() { TEXT } else { DIM },
+            FontId::proportional(fs(12.5)),
+            if resp.hovered() { p.text } else { p.dim },
         );
         if resp.clicked() {
             match *label {
@@ -1654,6 +2406,7 @@ fn link_row(app: &mut PotApp, ui: &mut Ui, center_x: f32, y: f32, labels: &[&str
 // ---------------------------------------------------------------------------
 
 fn modal(app: &mut PotApp, ui: &mut Ui, screen: Rect) {
+    let p = palette();
     let add = app.neo.modal == Modal::Add;
     // A plugin dialog grows with its `needs` rows so every key field fits.
     let need_rows = app.neo.edit_needs.len() as f32;
@@ -1680,11 +2433,11 @@ fn modal(app: &mut PotApp, ui: &mut Ui, screen: Rect) {
             ui.painter()
                 .rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(120));
             let _ = ui.interact(screen, Id::new("neo_modal_dim"), Sense::click());
-            ui.painter().rect_filled(modal_rect, CornerRadius::same(12), Color32::from_rgb(0x30, 0x30, 0x30));
+            ui.painter().rect_filled(modal_rect, CornerRadius::same(12), p.card);
 
             let close = Rect::from_center_size(pos2(modal_rect.right() - 24.0, modal_rect.top() + 24.0), Vec2::splat(22.0));
             let cr = ui.interact(close, Id::new("neo_modal_close"), Sense::click());
-            paint_close(ui.painter(), close, Color32::from_rgb(0x9a, 0x9a, 0x9a));
+            paint_close(ui.painter(), close, p.dim);
 
             if add {
                 add_dialog(app, ui, modal_rect);
@@ -1698,12 +2451,13 @@ fn modal(app: &mut PotApp, ui: &mut Ui, screen: Rect) {
 }
 
 fn add_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
+    let p = palette();
     ui.painter().text(
         pos2(rect.left() + 26.0, rect.top() + 30.0),
         Align2::LEFT_CENTER,
         if app.neo.add_plugins { "添加插件" } else { "添加服务" },
-        FontId::proportional(16.0),
-        TEXT,
+        FontId::proportional(fs(16.0)),
+        p.text,
     );
     let tab = app.neo.service_tab;
     let plugins = if app.neo.add_plugins {
@@ -1728,8 +2482,8 @@ fn add_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
             pos2(rect.left() + 26.0, rect.top() + 86.0),
             Align2::LEFT_TOP,
             "还没有可用的插件。",
-            FontId::proportional(12.5),
-            DIM,
+            FontId::proportional(fs(12.5)),
+            p.dim,
         );
     }
     let mut picked: Option<String> = None;
@@ -1739,7 +2493,7 @@ fn add_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
         }
         let r = Rect::from_min_size(pos2(rect.left() + 26.0, rect.top() + 62.0 + 41.0 * i as f32), vec2(rect.width() - 52.0, 33.0));
         let resp = ui.interact(r, Id::new(("neo_add_item", i)), Sense::click());
-        ui.painter().rect_filled(r, CornerRadius::same(8), if resp.hovered() { Color32::from_rgb(0x40, 0x40, 0x40) } else { Color32::from_rgb(0x3a, 0x3a, 0x3a) });
+        ui.painter().rect_filled(r, CornerRadius::same(8), if resp.hovered() { p.hover_strong } else { p.hover });
         let ir = Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), Vec2::splat(18.0));
         paint_badge(
             ui.painter(),
@@ -1747,14 +2501,14 @@ fn add_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
             Color32::from_rgb(((color >> 16) & 0xff) as u8, ((color >> 8) & 0xff) as u8, (color & 0xff) as u8),
             badge,
         );
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), TEXT);
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(fs(12.5)), p.text);
         if resp.clicked() {
             picked = Some(key.clone());
         }
     }
     let cancel = Rect::from_min_size(pos2(rect.right() - 80.0, rect.bottom() - 44.0), vec2(44.0, 24.0));
     let cr = ui.interact(cancel, Id::new("neo_add_cancel"), Sense::click());
-    ui.painter().text(cancel.center(), Align2::CENTER_CENTER, "取消", FontId::proportional(12.0), DANGER);
+    ui.painter().text(cancel.center(), Align2::CENTER_CENTER, "取消", FontId::proportional(fs(12.0)), p.danger);
     if cr.clicked() {
         app.neo.modal = Modal::None;
     }
@@ -1768,6 +2522,7 @@ fn add_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
 }
 
 fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
+    let p = palette();
     let key = app.neo.edit_key.clone().unwrap_or_default();
     let plugin = plugin_of(&key);
     let (raw_label, color, badge) = match &plugin {
@@ -1786,25 +2541,25 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
         pos2(ir.right() + 10.0, ir.center().y),
         Align2::LEFT_CENTER,
         &label,
-        FontId::proportional(15.0),
-        TEXT,
+        FontId::proportional(fs(15.0)),
+        p.text,
     );
 
     let field_w = 214.0;
     let fx = rect.right() - 26.0 - field_w;
     let mut style = ui.style().as_ref().clone();
-    style.visuals.extreme_bg_color = Color32::from_rgb(0x2a, 0x2a, 0x2a);
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
-    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x50, 0x50, 0x50));
-    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.7));
+    style.visuals.extreme_bg_color = p.input_bg;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.line);
+    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.hover_border);
+    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.accent.gamma_multiply(0.7));
 
     // 配置名称
     ui.painter().text(
         pos2(rect.left() + 26.0, rect.top() + 82.0),
         Align2::LEFT_CENTER,
         "配置名称",
-        FontId::proportional(12.5),
-        TEXT,
+        FontId::proportional(fs(12.5)),
+        p.text,
     );
     let name_rect = Rect::from_min_size(pos2(fx, rect.top() + 61.0), vec2(field_w, 42.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(name_rect), |ui| {
@@ -1813,7 +2568,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
             name_rect.size(),
             egui::TextEdit::singleline(&mut app.neo.edit_name)
                 .id_salt("neo_edit_name")
-                .font(FontId::proportional(13.0))
+                .font(FontId::proportional(fs(13.0)))
                 .margin(Margin::symmetric(12, 10)),
         );
     });
@@ -1825,8 +2580,8 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
             pos2(rect.left() + 26.0, rect.top() + 140.0),
             Align2::LEFT_CENTER,
             "自定义 URL",
-            FontId::proportional(12.5),
-            TEXT,
+            FontId::proportional(fs(12.5)),
+            p.text,
         );
         let url_rect = Rect::from_min_size(pos2(fx, rect.top() + 119.0), vec2(field_w, 42.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(url_rect), |ui| {
@@ -1835,7 +2590,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
                 url_rect.size(),
                 egui::TextEdit::singleline(&mut app.neo.edit_url)
                     .id_salt("neo_edit_url")
-                    .font(FontId::proportional(13.0))
+                    .font(FontId::proportional(fs(13.0)))
                     .margin(Margin::symmetric(12, 10)),
             );
         });
@@ -1855,8 +2610,8 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
                 pos2(rect.left() + 26.0, row_top + 21.0),
                 Align2::LEFT_CENTER,
                 &title,
-                FontId::proportional(12.5),
-                TEXT,
+                FontId::proportional(fs(12.5)),
+                p.text,
             );
             let field = Rect::from_min_size(pos2(fx, row_top), vec2(field_w, 42.0));
             let mut value = app.neo.edit_values.get(&need.key).cloned().unwrap_or_default();
@@ -1878,8 +2633,8 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
                 ui.painter().rect(
                     field,
                     CornerRadius::same(8),
-                    Color32::from_rgb(0x2a, 0x2a, 0x2a),
-                    Stroke::new(1.0, LINE),
+                    p.input_bg,
+                    Stroke::new(1.0, p.line),
                     StrokeKind::Inside,
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(field.shrink2(vec2(8.0, 8.0))), |ui| {
@@ -1887,7 +2642,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
                     ui.add_space(1.0);
                     egui::ComboBox::from_id_salt(id.clone())
                         .width(field.width() - 16.0)
-                        .selected_text(RichText::new(shown).size(13.0))
+                        .selected_text(RichText::new(shown).size(fs(13.0)))
                         .show_ui(ui, |ui| {
                             for (option_key, option_label) in &need.options {
                                 ui.selectable_value(&mut value, option_key.clone(), option_label);
@@ -1901,7 +2656,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
                         field.size(),
                         egui::TextEdit::singleline(&mut value)
                             .id_salt(id.clone())
-                            .font(FontId::proportional(13.0))
+                            .font(FontId::proportional(fs(13.0)))
                             .margin(Margin::symmetric(12, 10)),
                     );
                 });
@@ -1921,7 +2676,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
     };
     let test_rect = Rect::from_min_size(pos2(rect.left() + 26.0, by), vec2(bw, 38.0));
     let save_rect = Rect::from_min_size(pos2(rect.left() + 26.0 + bw + gap, by), vec2(bw, 38.0));
-    if paint_dialog_button(ui, test_rect, "测试", BTN, TEXT) {
+    if paint_dialog_button(ui, test_rect, "测试", p.btn, p.text) {
         let missing = plugin_needs
             .iter()
             .find(|n| {
@@ -1941,7 +2696,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
             None => app.show_toast("配置已填写，保存后即可使用"),
         }
     }
-    if paint_dialog_button(ui, save_rect, "保存", ACCENT, Color32::WHITE) {
+    if paint_dialog_button(ui, save_rect, "保存", p.accent, Color32::WHITE) {
         app.neo.names.insert(key.clone(), app.neo.edit_name.clone());
         app.neo.urls.insert(key.clone(), app.neo.edit_url.clone());
         match key.as_str() {
@@ -1967,7 +2722,7 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
     }
     let cancel = Rect::from_min_size(pos2(rect.right() - 80.0, rect.bottom() - 44.0), vec2(44.0, 24.0));
     let cr = ui.interact(cancel, Id::new("neo_edit_cancel"), Sense::click());
-    ui.painter().text(cancel.center(), Align2::CENTER_CENTER, "取消", FontId::proportional(12.0), DANGER);
+    ui.painter().text(cancel.center(), Align2::CENTER_CENTER, "取消", FontId::proportional(fs(12.0)), p.danger);
     if cr.clicked() {
         app.neo.modal = Modal::None;
     }
@@ -1976,6 +2731,6 @@ fn edit_dialog(app: &mut PotApp, ui: &mut Ui, rect: Rect) {
 fn paint_dialog_button(ui: &mut Ui, rect: Rect, label: &str, fill: Color32, fg: Color32) -> bool {
     let resp = ui.interact(rect, Id::new(("neo_dlg_btn", label)), Sense::click());
     ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.hovered() { fill.gamma_multiply(1.12) } else { fill });
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.0), fg);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(fs(13.0)), fg);
     resp.clicked()
 }

@@ -132,10 +132,22 @@ pub fn restore(path: &Path) -> Result<Vec<String>, String> {
         let lower = name.to_lowercase();
         if lower.starts_with("plugins/") {
             let relative = &name["plugins/".len()..];
-            if relative.contains("..") {
+            let relative_path = Path::new(relative);
+            let unsafe_path = relative.is_empty()
+                || relative.contains('\\')
+                || relative_path.is_absolute()
+                || relative_path.components().any(|component| {
+                    matches!(
+                        component,
+                        std::path::Component::ParentDir
+                            | std::path::Component::RootDir
+                            | std::path::Component::Prefix(_)
+                    )
+                });
+            if unsafe_path {
                 continue;
             }
-            let target = crate::plugin::plugin_root().join(relative);
+            let target = crate::plugin::plugin_root().join(relative_path);
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             if let Some(parent) = target.parent() {
@@ -175,6 +187,9 @@ pub fn restore(path: &Path) -> Result<Vec<String>, String> {
     }
     if restored.is_empty() {
         return Err("The backup has no config.json or history.json".into());
+    }
+    if restored.iter().any(|name| name.starts_with("plugins/")) {
+        crate::plugin::invalidate_cache();
     }
     Ok(restored)
 }
